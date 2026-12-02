@@ -2,8 +2,10 @@
 
 A 3D off-road driving game that runs in your browser (Three.js + a custom rigid-body vehicle physics engine).
 
+**▶ Play online: https://realguy-beep.github.io/dirt-frontier/**
+
 ## How to play
-Double-click `index.html` (Chrome / Edge / Firefox). An internet connection is needed the first time so the page can load three.js and the fonts from a CDN.
+Play at the link above, or double-click `index.html` (Chrome / Edge / Firefox). An internet connection is needed the first time so the page can load three.js and the fonts from a CDN.
 
 ## Controls
 | Key | Action |
