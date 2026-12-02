@@ -134,7 +134,10 @@ class Terrain {
   constructor(map, quality, scene) {
     this.map = map; this.scene = scene; this.quality = quality;
     this.size = WORLD_SIZE; this.half = WORLD_SIZE / 2;
-    this.seg = quality === 'low' ? 320 : 512;
+    // grid resolution, prop density and prop draw distance per quality level
+    const Q = { high: [512, 1, 520], low: [320, 0.55, 360], min: [256, 0.35, 240] }[quality] || [512, 1, 520];
+    this.seg = Q[0]; this.propMul = Q[1]; this.propDist = Q[2];
+    this.propChunks = [];
     this.cell = this.size / this.seg;
     this.vn = this.seg + 1;
     this.noise = new SimplexNoise(map.seed);
@@ -332,31 +335,43 @@ class Terrain {
         col[k * 3] = c.r; col[k * 3 + 1] = c.g; col[k * 3 + 2] = c.b;
       }
     }
-    const idx = new Uint32Array(this.seg * this.seg * 6);
-    let o = 0;
-    for (let j = 0; j < this.seg; j++) {
-      for (let i = 0; i < this.seg; i++) {
-        const a = j * vn + i, b = a + 1, cc = a + vn, d = cc + 1;
-        idx[o++] = a; idx[o++] = cc; idx[o++] = b;
-        idx[o++] = b; idx[o++] = cc; idx[o++] = d;
-      }
-    }
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    geo.setIndex(new THREE.BufferAttribute(idx, 1));
-    geo.computeBoundingSphere();
     const tex = getDetailTextures();
     const mat = new THREE.MeshStandardMaterial({
       vertexColors: true, roughness: 0.96, metalness: 0,
       map: tex.detail, normalMap: tex.normal, normalScale: new THREE.Vector2(0.9, 0.9),
     });
-    const mesh = new THREE.Mesh(geo, mat);
-    mesh.receiveShadow = true;
-    this.mesh = mesh;
-    this.add(mesh);
+    // Split the terrain into 64x64-cell tiles that share one vertex buffer, so tiles
+    // outside the camera view are skipped instead of drawing the whole map every frame.
+    const aPos = new THREE.BufferAttribute(pos, 3), aNor = new THREE.BufferAttribute(nor, 3);
+    const aCol = new THREE.BufferAttribute(col, 3), aUv = new THREE.BufferAttribute(uv, 2);
+    const T = 64, tiles = this.seg / T;
+    this.tileMeshes = [];
+    for (let tj = 0; tj < tiles; tj++) {
+      for (let ti = 0; ti < tiles; ti++) {
+        const idx = new Uint32Array(T * T * 6);
+        let o = 0, hMin = Infinity, hMax = -Infinity;
+        for (let j = tj * T; j <= (tj + 1) * T; j++) {
+          for (let i = ti * T; i <= (ti + 1) * T; i++) {
+            const h = H[j * vn + i]; if (h < hMin) hMin = h; if (h > hMax) hMax = h;
+            if (i === (ti + 1) * T || j === (tj + 1) * T) continue;
+            const a = j * vn + i, b = a + 1, cc = a + vn, d = cc + 1;
+            idx[o++] = a; idx[o++] = cc; idx[o++] = b;
+            idx[o++] = b; idx[o++] = cc; idx[o++] = d;
+          }
+        }
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', aPos); geo.setAttribute('normal', aNor);
+        geo.setAttribute('color', aCol); geo.setAttribute('uv', aUv);
+        geo.setIndex(new THREE.BufferAttribute(idx, 1));
+        const x0 = -half + ti * T * cell, z0 = -half + tj * T * cell;
+        geo.boundingBox = new THREE.Box3(new THREE.Vector3(x0, hMin, z0), new THREE.Vector3(x0 + T * cell, hMax, z0 + T * cell));
+        geo.boundingSphere = geo.boundingBox.getBoundingSphere(new THREE.Sphere());
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.receiveShadow = true;
+        this.tileMeshes.push(mesh);
+        this.add(mesh);
+      }
+    }
   }
 
   buildWater() {
@@ -396,14 +411,13 @@ class Terrain {
     const nrm = new THREE.Vector3();
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
     const e = new THREE.Euler(), col = new THREE.Color();
-    const qmul = this.quality === 'low' ? 0.55 : 1;
+    const qmul = this.propMul, CH = 128, nCh = Math.ceil(this.size / CH);
     for (const spec of this.map.props) {
       const proto = PropLib.build(spec);
       const count = Math.round(spec.count * qmul);
       const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0 });
-      const mesh = new THREE.InstancedMesh(proto.geom, mat, count);
-      mesh.castShadow = spec.kind !== 'shrub';
-      mesh.receiveShadow = true;
+      // instances are grouped into 128 m chunks so off-screen / far-away ones can be skipped
+      const buckets = new Map();
       let placed = 0, tries = 0;
       const lim = this.half - 40;
       while (placed < count && tries < count * 10) {
@@ -422,20 +436,34 @@ class Terrain {
         p.set(x, h - (spec.kind === 'rock' ? 0.15 * sc : 0.05), z);
         s.set(sc, sc * (spec.kind === 'rock' ? 0.8 + rnd() * 0.5 : 0.9 + rnd() * 0.2), sc);
         m4.compose(p, q, s);
-        mesh.setMatrixAt(placed, m4);
         const v = 0.85 + rnd() * 0.3;
-        mesh.setColorAt(placed, col.setRGB(v, v, v));
+        const key = clamp(Math.floor((x + this.half) / CH), 0, nCh - 1) * nCh + clamp(Math.floor((z + this.half) / CH), 0, nCh - 1);
+        let bk = buckets.get(key);
+        if (!bk) { bk = []; buckets.set(key, bk); }
+        bk.push(m4.clone(), v);
         placed++;
         if (spec.collide && proto.r > 0) {
           const r = proto.rockScale ? proto.r * sc * 0.95 : proto.r * Math.max(1, sc * 0.9);
           if (!proto.rockScale || sc > 0.9) this.addObstacle({ x, z, r, top: h + proto.top * s.y, base: h });
         }
       }
-      mesh.count = placed;
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      mesh.computeBoundingSphere();
-      this.add(mesh);
+      for (const [key, bk] of buckets) {
+        const n2 = bk.length / 2;
+        const mesh = new THREE.InstancedMesh(proto.geom, mat, n2);
+        mesh.castShadow = spec.kind !== 'shrub';
+        mesh.receiveShadow = true;
+        for (let k = 0; k < n2; k++) {
+          const g = bk[k * 2 + 1];
+          mesh.setMatrixAt(k, bk[k * 2]);
+          mesh.setColorAt(k, col.setRGB(g, g, g));
+        }
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+        mesh.computeBoundingSphere();
+        const cx = -this.half + (Math.floor(key / nCh) + 0.5) * CH, cz = -this.half + (key % nCh + 0.5) * CH;
+        this.propChunks.push({ mesh, cx, cz });
+        this.add(mesh);
+      }
     }
   }
 
@@ -473,7 +501,15 @@ class Terrain {
     return c;
   }
 
-  update(time) {
+  update(time, camPos) {
+    // hide prop chunks beyond the draw distance (mostly lost in the haze anyway)
+    if (camPos) {
+      const lim = this.propDist + 91; // plus the chunk half-diagonal
+      for (const c of this.propChunks) {
+        const dx = c.cx - camPos.x, dz = c.cz - camPos.z;
+        c.mesh.visible = dx * dx + dz * dz < lim * lim;
+      }
+    }
     if (this.water) {
       const t = this.water.material.normalMap;
       t.offset.set(time * 0.004, time * 0.0025);

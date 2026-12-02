@@ -55,7 +55,7 @@
   state.mapIdx = clamp(state.mapIdx | 0, 0, MAPS.length - 1);
   state.vehIdx = clamp(state.vehIdx | 0, 0, VEHICLES.length - 1);
   if (state.mode !== 'free' && state.mode !== 'race') state.mode = 'free';
-  if (state.quality !== 'high' && state.quality !== 'low') state.quality = 'high';
+  if (!['high', 'low', 'min'].includes(state.quality)) state.quality = 'high';
   audio.muted = state.muted;
 
   let terrain = null, vehicle = null, tracks = null, weather = null, minimapImg = null;
@@ -70,11 +70,13 @@
   dynRes.ext = renderer.capabilities.isWebGL2 ? renderer.getContext().getExtension('EXT_disjoint_timer_query_webgl2') : null;
 
   function applyQuality() {
-    const hi = state.quality === 'high';
-    dynRes.max = Math.min(window.devicePixelRatio || 1, hi ? 1.5 : 0.85);
+    const q = state.quality, hi = q === 'high', min = q === 'min';
+    dynRes.max = Math.min(window.devicePixelRatio || 1, hi ? 1 : min ? 0.7 : 0.85);
+    dynRes.min = min ? 0.45 : 0.5;
     dynRes.scale = dynRes.max;
     renderer.setPixelRatio(dynRes.scale);
-    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.enabled = !min;
+    sun.castShadow = !min;
     renderer.shadowMap.type = hi ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
     sun.shadow.mapSize.set(hi ? 2048 : 1024, hi ? 2048 : 1024);
     if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
@@ -82,6 +84,7 @@
     onResize();
   }
 
+  const fpsInfo = { frames: 0, t: 0 };
   function renderFrame(dt) {
     const gl = renderer.getContext(), ext = dynRes.ext;
     let q = null;
@@ -98,6 +101,16 @@
       }
     }
     dynRes.frameMs += (dt * 1000 - dynRes.frameMs) * 0.05;
+    // FPS overlay (F key)
+    fpsInfo.frames++; fpsInfo.t += dt;
+    if (fpsInfo.t >= 0.5) {
+      const el = $('fps');
+      if (!el.classList.contains('hidden')) {
+        const info = renderer.info.render;
+        el.textContent = `${Math.round(fpsInfo.frames / fpsInfo.t)} FPS  |  GPU ${dynRes.ext ? dynRes.gpuMs.toFixed(1) + ' ms' : 'n/a'}  |  res ${Math.round(dynRes.scale * 100)}%  |  ${info.calls} draws, ${Math.round(info.triangles / 1000)}k tris`;
+      }
+      fpsInfo.frames = 0; fpsInfo.t = 0;
+    }
     dynRes.timer -= dt;
     if (dynRes.timer > 0 || state.phase === 'paused') return;
     dynRes.timer = 1;
@@ -105,7 +118,7 @@
     const slow = ext ? dynRes.gpuMs > 11 : dynRes.frameMs > 24;
     const fast = ext ? dynRes.gpuMs < 6 : dynRes.frameMs < 15;
     let s = dynRes.scale;
-    if (slow) s = Math.max(0.5, s * 0.85);
+    if (slow) s = Math.max(dynRes.min, s * 0.85);
     else if (fast) s = Math.min(dynRes.max, s * 1.08);
     if (Math.abs(s - dynRes.scale) > 0.01) { dynRes.scale = s; renderer.setPixelRatio(s); onResize(); }
   }
@@ -540,6 +553,7 @@
     if (code === 'KeyR') { vehicle.flipUpright(); for (const w of vehicle.wheels) tracks.break(w.i); }
     else if (code === 'KeyT') respawnCheckpoint();
     else if (code === 'KeyC') { state.camMode = (state.camMode + 1) % 4; camState.init = false; popup(['Chase cam', 'Far cam', 'Hood cam', 'Cinematic cam'][state.camMode]); }
+    else if (code === 'KeyF') { $('fps').classList.toggle('hidden'); }
     else if (code === 'KeyH') { const h = $('help'); h.classList.toggle('hidden'); h.classList.remove('fade'); helpTimer = 0; }
     else if (code === 'KeyM') { state.muted = !state.muted; store.set('muted', state.muted); audio.setMuted(state.muted); $('optSound').checked = !state.muted; popup(state.muted ? 'Sound off' : 'Sound on'); }
   }
@@ -846,7 +860,7 @@
 
     updateCamera(dt);
     updateArrow(dt);
-    terrain.update(state.time);
+    terrain.update(state.time, camera.position);
     // spin the active checkpoint ring
     for (const o of checkpointObjs) if (o.group.visible) o.ring.rotation.z += dt * 0.6;
 
