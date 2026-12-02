@@ -65,13 +65,49 @@
   let upsideTimer = 0, helpTimer = 0, drownTimer = 0;
   const checkpointObjs = [];
 
+  // Dynamic resolution: the render scale drops when the GPU is too slow and recovers when it has headroom.
+  const dynRes = { max: 1, scale: 1, timer: 0, gpuMs: 0, frameMs: 16, queries: [], ext: null };
+  dynRes.ext = renderer.capabilities.isWebGL2 ? renderer.getContext().getExtension('EXT_disjoint_timer_query_webgl2') : null;
+
   function applyQuality() {
     const hi = state.quality === 'high';
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, hi ? 2 : 1));
+    dynRes.max = Math.min(window.devicePixelRatio || 1, hi ? 1.5 : 0.85);
+    dynRes.scale = dynRes.max;
+    renderer.setPixelRatio(dynRes.scale);
     renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = hi ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
     sun.shadow.mapSize.set(hi ? 2048 : 1024, hi ? 2048 : 1024);
     if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+    scene.traverse(o => { if (o.material) [].concat(o.material).forEach(m => { m.needsUpdate = true; }); });
     onResize();
+  }
+
+  function renderFrame(dt) {
+    const gl = renderer.getContext(), ext = dynRes.ext;
+    let q = null;
+    if (ext && dynRes.queries.length < 4) { q = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, q); }
+    renderer.render(scene, camera);
+    if (q) { gl.endQuery(ext.TIME_ELAPSED_EXT); dynRes.queries.push(q); }
+    // collect finished GPU timings
+    if (ext) {
+      const disjoint = gl.getParameter(ext.GPU_DISJOINT_EXT);
+      while (dynRes.queries.length && gl.getQueryParameter(dynRes.queries[0], gl.QUERY_RESULT_AVAILABLE)) {
+        const qq = dynRes.queries.shift();
+        if (!disjoint) dynRes.gpuMs += (gl.getQueryParameter(qq, gl.QUERY_RESULT) / 1e6 - dynRes.gpuMs) * 0.1;
+        gl.deleteQuery(qq);
+      }
+    }
+    dynRes.frameMs += (dt * 1000 - dynRes.frameMs) * 0.05;
+    dynRes.timer -= dt;
+    if (dynRes.timer > 0 || state.phase === 'paused') return;
+    dynRes.timer = 1;
+    // GPU timer when available; otherwise fall back to the overall frame time
+    const slow = ext ? dynRes.gpuMs > 11 : dynRes.frameMs > 24;
+    const fast = ext ? dynRes.gpuMs < 6 : dynRes.frameMs < 15;
+    let s = dynRes.scale;
+    if (slow) s = Math.max(0.5, s * 0.85);
+    else if (fast) s = Math.min(dynRes.max, s * 1.08);
+    if (Math.abs(s - dynRes.scale) > 0.01) { dynRes.scale = s; renderer.setPixelRatio(s); onResize(); }
   }
 
   function onResize() {
@@ -580,16 +616,16 @@
     if (state.phase === 'menu') {
       menuCam.angle += dt * 0.12;
       const a = menuCam.angle + drag.yaw, d = cam.dist * 0.95;
-      _cTmp.set(v.pos.x + Math.sin(a) * d, v.pos.y + cam.height * 0.55 + drag.pitch * 4, v.pos.z + Math.cos(a) * d);
+      _cTmp.set(v.rpos.x + Math.sin(a) * d, v.rpos.y + cam.height * 0.55 + drag.pitch * 4, v.rpos.z + Math.cos(a) * d);
       clampCamAboveGround(_cTmp, 1.0);
       camera.position.copy(_cTmp);
       // keep the car slightly left-of-centre so the right-hand panel doesn't cover it
-      _cLook.set(v.pos.x, v.pos.y + 0.5, v.pos.z);
+      _cLook.set(v.rpos.x, v.rpos.y + 0.5, v.rpos.z);
       camera.lookAt(_cLook);
       camera.fov = 50; camera.updateProjectionMatrix();
       return;
     }
-    _cFwd.set(0, 0, 1).applyQuaternion(v.quat);
+    _cFwd.set(0, 0, 1).applyQuaternion(v.rquat);
     const flatLen = Math.hypot(_cFwd.x, _cFwd.z);
     let targetYaw = flatLen > 0.2 ? Math.atan2(_cFwd.x, _cFwd.z) : camState.yaw;
     // when reversing quickly, look the way we're travelling
@@ -597,9 +633,9 @@
     if (!camState.init) { camState.yaw = targetYaw; }
     const mode = state.camMode;
     if (mode === 2) { // hood
-      _cTmp.set(...cam.hood).applyQuaternion(v.quat).add(v.pos);
+      _cTmp.set(...cam.hood).applyQuaternion(v.rquat).add(v.rpos);
       camera.position.copy(_cTmp);
-      _cQ.copy(v.quat).multiply(_qFlip);
+      _cQ.copy(v.rquat).multiply(_qFlip);
       if (!camState.init) camera.quaternion.copy(_cQ); else camera.quaternion.slerp(_cQ, 1 - Math.exp(-14 * dt));
       camState.init = true;
       const fov = 72 + Math.min(18, Math.abs(v.speedFwd) * 0.25);
@@ -609,11 +645,11 @@
     if (mode === 3) { // cinematic slow orbit
       menuCam.angle += dt * 0.25;
       const a = menuCam.angle + drag.yaw, d = cam.dist * 1.2;
-      _cTmp.set(v.pos.x + Math.sin(a) * d, v.pos.y + cam.height * 0.7, v.pos.z + Math.cos(a) * d);
+      _cTmp.set(v.rpos.x + Math.sin(a) * d, v.rpos.y + cam.height * 0.7, v.rpos.z + Math.cos(a) * d);
       clampCamAboveGround(_cTmp, 1.2);
       camera.position.lerp(_cTmp, camState.init ? 1 - Math.exp(-5 * dt) : 1);
       camState.init = true;
-      camera.lookAt(v.pos.x, v.pos.y + cam.look * 0.6, v.pos.z);
+      camera.lookAt(v.rpos.x, v.rpos.y + cam.look * 0.6, v.rpos.z);
       camera.fov = 55; camera.updateProjectionMatrix();
       return;
     }
@@ -622,7 +658,7 @@
     const dist = cam.dist * far, hgt = cam.height * far;
     const yaw = camState.yaw + drag.yaw;
     const pitchUp = drag.pitch;
-    _cTmp.set(v.pos.x - Math.sin(yaw) * dist * Math.cos(pitchUp), v.pos.y + hgt + Math.sin(pitchUp) * dist, v.pos.z - Math.cos(yaw) * dist * Math.cos(pitchUp));
+    _cTmp.set(v.rpos.x - Math.sin(yaw) * dist * Math.cos(pitchUp), v.rpos.y + hgt + Math.sin(pitchUp) * dist, v.rpos.z - Math.cos(yaw) * dist * Math.cos(pitchUp));
     clampCamAboveGround(_cTmp, 1.3);
     if (!camState.init) camState.pos.copy(_cTmp);
     else {
@@ -634,7 +670,7 @@
     }
     clampCamAboveGround(camState.pos, 1.0);
     camera.position.copy(camState.pos);
-    _cLook.set(v.pos.x, v.pos.y + cam.look, v.pos.z);
+    _cLook.set(v.rpos.x, v.rpos.y + cam.look, v.rpos.z);
     if (!camState.init) camState.look.copy(_cLook); else camState.look.lerp(_cLook, 1 - Math.exp(-14 * dt));
     camera.lookAt(camState.look);
     camState.init = true;
@@ -799,7 +835,7 @@
       let steps = 0;
       while (acc >= PHYS_DT && steps < 40) { vehicle.step(PHYS_DT, inp); acc -= PHYS_DT; steps++; }
       if (steps >= 40) acc = 0;
-      vehicle.syncVisual(dt);
+      vehicle.syncVisual(dt, acc / PHYS_DT);
       updateRace(dt);
       handleVehicleEvents();
       if (state.phase !== 'menu') emitEffects(dt);
@@ -815,9 +851,9 @@
     for (const o of checkpointObjs) if (o.group.visible) o.ring.rotation.z += dt * 0.6;
 
     // shadow camera follows the car
-    _sunPos.copy(vehicle.pos).addScaledVector(sunDir, 200);
+    _sunPos.copy(vehicle.rpos).addScaledVector(sunDir, 200);
     sun.position.copy(_sunPos);
-    sun.target.position.copy(vehicle.pos);
+    sun.target.position.copy(vehicle.rpos);
     sky.mesh.position.copy(camera.position);
 
     const ps = pointScale();
@@ -840,7 +876,7 @@
       if (hudTimer <= 0) { hudTimer = 0.05; updateModeBox(); }
     }
 
-    renderer.render(scene, camera);
+    renderFrame(dt);
   }
 
   // ---------- boot ----------
@@ -850,5 +886,5 @@
   requestAnimationFrame(t => { last = t; frame(t); });
 
   // debug hook for testing in the console
-  window.__game = { state, get vehicle() { return vehicle; }, get terrain() { return terrain; }, race, keys, startRun, showMenu };
+  window.__game = { state, dynRes, get vehicle() { return vehicle; }, get terrain() { return terrain; }, race, keys, startRun, showMenu };
 })();

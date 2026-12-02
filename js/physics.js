@@ -23,6 +23,9 @@ class Vehicle {
     this.invI = new THREE.Vector3(1 / this.inertia.x, 1 / this.inertia.y, 1 / this.inertia.z);
     this.pos = new THREE.Vector3(); this.vel = new THREE.Vector3();
     this.quat = new THREE.Quaternion(); this.angVel = new THREE.Vector3();
+    // previous-step and interpolated (render) transforms, for smooth motion between physics steps
+    this.prevPos = new THREE.Vector3(); this.prevQuat = new THREE.Quaternion();
+    this.rpos = new THREE.Vector3(); this.rquat = new THREE.Quaternion();
     this.force = new THREE.Vector3(); this.torque = new THREE.Vector3();
 
     const nW = def.wheels.length, wm = m / nW;
@@ -114,6 +117,7 @@ class Vehicle {
     this.steer = 0; this.airTime = 0; this.airRot.set(0, 0, 0);
     for (const w of this.wheels) { w.s = w.vs = w.rest - this.staticComp; w.contact = false; w.spinVel = 0; }
     this.events.length = 0;
+    this.prevPos.copy(this.pos); this.prevQuat.copy(this.quat);
     this.syncVisual(0);
   }
 
@@ -153,6 +157,7 @@ class Vehicle {
   }
 
   step(dt, input) {
+    this.prevPos.copy(this.pos); this.prevQuat.copy(this.quat);
     const def = this.def, T = this.terrain, map = this.map, q = this.quat;
     const up = _up.set(0, 1, 0).applyQuaternion(q);
     const fwd = _fwd.set(0, 0, 1).applyQuaternion(q);
@@ -453,9 +458,12 @@ class Vehicle {
     if (!isFinite(this.pos.x + this.pos.y + this.pos.z + this.quat.w)) this.resetAt(0, 0, 0);
   }
 
-  syncVisual(dt) {
-    this.group.position.copy(this.pos);
-    this.group.quaternion.copy(this.quat);
+  // alpha: how far (0..1) real time has advanced past the last physics step
+  syncVisual(dt, alpha = 1) {
+    this.rpos.lerpVectors(this.prevPos, this.pos, alpha);
+    this.rquat.slerpQuaternions(this.prevQuat, this.quat, alpha);
+    this.group.position.copy(this.rpos);
+    this.group.quaternion.copy(this.rquat);
     const k = dt > 0 ? 1 - Math.exp(-30 * dt) : 1;
     for (const w of this.wheels) {
       const target = clamp(w.s, -0.05, w.rest);

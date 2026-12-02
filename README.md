@@ -6,6 +6,8 @@ A 3D off-road driving game that runs in your browser (Three.js + a custom rigid-
 ## How to play
 Download or clone this repo, then double-click `index.html` (Chrome / Edge / Firefox). An internet connection is needed the first time so the page can load three.js and the fonts from a CDN.
 
+If it runs slowly: pick **Performance** in the menu, plug the laptop in, turn off the browser's energy/battery saver (it caps games at 30 fps), and on a laptop with a separate GPU set the browser to "High performance" in Windows Settings → System → Display → Graphics. The game also lowers its render resolution automatically when the GPU can't keep up.
+
 ## Controls
 | Key | Action |
 |---|---|
