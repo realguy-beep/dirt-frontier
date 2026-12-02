@@ -1,0 +1,854 @@
+'use strict';
+// ---------- Main game: renderer, world loading, input, camera, modes, HUD ----------
+(function () {
+  const $ = id => document.getElementById(id);
+  const showError = msg => { $('loading').classList.add('hidden'); $('error').classList.remove('hidden'); $('errorText').textContent = msg; };
+  if (!window.THREE) { showError('Could not load three.js — check your internet connection and reload.'); return; }
+
+  // ---------- persistent settings ----------
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem('dirtfrontier_' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem('dirtfrontier_' + k, JSON.stringify(v)); } catch (e) { /* storage blocked */ } },
+  };
+
+  // ---------- renderer / scene ----------
+  const canvas = $('game');
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  } catch (e) { showError('WebGL is not available in this browser.'); return; }
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 2600);
+  const sky = new Sky();
+  scene.add(sky.mesh);
+  const envScene = new THREE.Scene();
+  envScene.add(new THREE.Mesh(sky.mesh.geometry, sky.material));
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  let envRT = null;
+
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x444444, 1);
+  scene.add(hemi);
+  const sun = new THREE.DirectionalLight(0xffffff, 3);
+  sun.castShadow = true;
+  sun.shadow.camera.left = -60; sun.shadow.camera.right = 60;
+  sun.shadow.camera.top = 60; sun.shadow.camera.bottom = -60;
+  sun.shadow.camera.near = 1; sun.shadow.camera.far = 400;
+  sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04;
+  scene.add(sun, sun.target);
+  const sunDir = new THREE.Vector3();
+
+  const particles = new ParticleSystem(scene, 3000);
+  const audio = new GameAudio();
+
+  // ---------- game state ----------
+  const state = {
+    phase: 'loading', // menu | countdown | playing | paused | finished
+    mapIdx: store.get('map', 0), vehIdx: store.get('veh', 0), mode: store.get('mode', 'free'),
+    quality: store.get('quality', 'high'), paint: store.get('paint', {}), muted: store.get('muted', false),
+    camMode: 0, time: 0,
+  };
+  state.mapIdx = clamp(state.mapIdx | 0, 0, MAPS.length - 1);
+  state.vehIdx = clamp(state.vehIdx | 0, 0, VEHICLES.length - 1);
+  if (state.mode !== 'free' && state.mode !== 'race') state.mode = 'free';
+  if (state.quality !== 'high' && state.quality !== 'low') state.quality = 'high';
+  audio.muted = state.muted;
+
+  let terrain = null, vehicle = null, tracks = null, weather = null, minimapImg = null;
+  let builtKey = '';
+  const race = { next: 1, time: 0, lastCp: 0, countdown: 0, lastBeep: 0 };
+  const stunt = { score: 0, best: 0 };
+  let upsideTimer = 0, helpTimer = 0, drownTimer = 0;
+  const checkpointObjs = [];
+
+  function applyQuality() {
+    const hi = state.quality === 'high';
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, hi ? 2 : 1));
+    renderer.shadowMap.enabled = true;
+    sun.shadow.mapSize.set(hi ? 2048 : 1024, hi ? 2048 : 1024);
+    if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; }
+    onResize();
+  }
+
+  function onResize() {
+    const w = window.innerWidth, h = window.innerHeight;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+  }
+  window.addEventListener('resize', onResize);
+
+  function pointScale() {
+    const h = renderer.getDrawingBufferSize(new THREE.Vector2()).y;
+    return h / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+  }
+
+  // ---------- world construction ----------
+  function applyEnvironment(map) {
+    const e = map.env;
+    sky.set(e);
+    scene.fog = new THREE.FogExp2(e.skyHorizon, e.fogDensity);
+    hemi.color.set(e.hemiSky); hemi.groundColor.set(e.hemiGround); hemi.intensity = e.hemiIntensity;
+    sun.color.set(e.sunColor); sun.intensity = e.sunIntensity;
+    sunDir.set(...e.sunDir).normalize();
+    renderer.toneMappingExposure = e.exposure;
+    if (envRT) envRT.dispose();
+    envRT = pmrem.fromScene(envScene, 0, 0.1, 3000);
+    scene.environment = envRT.texture;
+    // r158 has no scene.environmentIntensity; scale per material instead
+    state.envIntensity = e.envIntensity ?? 1;
+    particles.material.uniforms.uLight.value = e.night ? 0.35 : 1;
+  }
+
+  function applyEnvIntensity(root) {
+    root.traverse(o => {
+      if (o.material && 'envMapIntensity' in o.material) o.material.envMapIntensity = state.envIntensity;
+    });
+  }
+
+  function buildCheckpoints() {
+    for (const o of checkpointObjs) { scene.remove(o.group); o.group.traverse(c => { if (c.geometry) c.geometry.dispose(); if (c.material) c.material.dispose(); }); }
+    checkpointObjs.length = 0;
+    terrain.checkpoints.forEach((cp, i) => {
+      const group = new THREE.Group();
+      const ringMat = new THREE.MeshStandardMaterial({ color: 0xffa040, emissive: 0xff7a10, emissiveIntensity: 2, roughness: 0.4, transparent: true, opacity: 0.95 });
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(6.5, 0.45, 12, 56), ringMat);
+      ring.position.y = 5.5;
+      group.add(ring);
+      const beamMat = new THREE.MeshBasicMaterial({ color: 0xffa040, transparent: true, opacity: 0.18, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, side: THREE.DoubleSide });
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.2, 160, 16, 1, true), beamMat);
+      beam.position.y = 80;
+      group.add(beam);
+      group.position.set(cp.x, cp.y, cp.z);
+      group.lookAt(cp.x + cp.dir.x, cp.y, cp.z + cp.dir.z);
+      scene.add(group);
+      checkpointObjs.push({ group, ring, beam, ringMat, beamMat });
+    });
+  }
+
+  const arrow = (() => {
+    const g = new THREE.Group();
+    const mat = new THREE.MeshStandardMaterial({ color: 0xffb040, emissive: 0xff8a1f, emissiveIntensity: 1.6, transparent: true, opacity: 0.9 });
+    const head = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.9, 16).rotateX(Math.PI / 2).translate(0, 0, 0.45), mat);
+    const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.14, 0.8, 10).rotateX(Math.PI / 2).translate(0, 0, -0.35), mat);
+    g.add(head, tail);
+    g.visible = false;
+    scene.add(g);
+    return g;
+  })();
+
+  function updateCheckpointVisibility() {
+    const racing = state.mode === 'race';
+    const K = checkpointObjs.length;
+    checkpointObjs.forEach((o, i) => {
+      const isNext = i === race.next, isAfter = i === (race.next + 1) % K;
+      o.group.visible = racing && (isNext || isAfter) && state.phase !== 'finished';
+      const strong = isNext;
+      o.ringMat.emissiveIntensity = strong ? 2.2 : 0.4;
+      o.ringMat.opacity = strong ? 0.95 : 0.35;
+      o.beamMat.opacity = strong ? 0.2 : 0.05;
+      o.ringMat.emissive.set(i === 0 ? 0x30ff60 : 0xff7a10);
+      o.ringMat.color.set(i === 0 ? 0x60ff90 : 0xffa040);
+      o.beamMat.color.set(i === 0 ? 0x60ff90 : 0xffa040);
+    });
+  }
+
+  function loading(on, text) {
+    $('loading').classList.toggle('hidden', !on);
+    if (text) $('loadingText').textContent = text;
+  }
+
+  // Build terrain (only if map/quality changed) and the vehicle.
+  function ensureWorld(cb) {
+    const key = state.mapIdx + '|' + state.quality;
+    if (key === builtKey && terrain) { spawnVehicle(); cb && cb(); return; }
+    loading(true, 'Generating ' + MAPS[state.mapIdx].name + '…');
+    // let the loading screen paint before the heavy work
+    requestAnimationFrame(() => setTimeout(() => {
+      try {
+        const map = MAPS[state.mapIdx];
+        if (terrain) terrain.dispose();
+        if (tracks) tracks.dispose();
+        if (weather) { weather.dispose(); weather = null; }
+        particles.clear();
+        terrain = new Terrain(map, state.quality, scene);
+        applyEnvironment(map);
+        applyEnvIntensity(scene);
+        tracks = new TrackMarks(scene, map.track, map.trackAlpha);
+        if (map.weather) weather = new Weather(scene, map.weather);
+        buildCheckpoints();
+        minimapImg = terrain.buildMinimap();
+        builtKey = key;
+        spawnVehicle();
+        // warm up: compile shaders before showing
+        renderer.compile(scene, camera);
+      } catch (e) {
+        console.error(e);
+        showError('Failed to build the world: ' + e.message);
+        return;
+      }
+      loading(false);
+      cb && cb();
+    }, 30));
+  }
+
+  function spawnVehicle() {
+    const map = MAPS[state.mapIdx], def = VEHICLES[state.vehIdx];
+    if (vehicle) vehicle.dispose(scene);
+    const paint = state.paint[def.id] ?? def.colors[0];
+    vehicle = new Vehicle(def, terrain, map, { paint, night: map.env.night });
+    applyEnvIntensity(vehicle.group);
+    scene.add(vehicle.group);
+    placeAtCheckpoint(0);
+    if (tracks) { tracks.last.clear(); }
+    camState.init = false;
+  }
+
+  function placeAtCheckpoint(i) {
+    const cp = terrain.checkpoints[i];
+    const heading = Math.atan2(cp.dir.x, cp.dir.z);
+    // start a little behind the gate so you drive through it
+    const back = i === 0 ? 0 : 6;
+    vehicle.resetAt(cp.x - cp.dir.x * back, cp.z - cp.dir.z * back, heading);
+    if (tracks) for (const w of vehicle.wheels) tracks.break(w.i);
+  }
+
+  // ---------- menu ----------
+  const STAT_NAMES = { speed: 'Top speed', accel: 'Accel', grip: 'Grip', weight: 'Weight' };
+  function refreshMenu() {
+    const def = VEHICLES[state.vehIdx];
+    $('vehName').textContent = def.name;
+    $('vehClass').textContent = def.cls;
+    $('vehDesc').textContent = def.desc;
+    $('vehStats').innerHTML = Object.keys(STAT_NAMES).map(k =>
+      `<div class="stat"><span>${STAT_NAMES[k]}</span><div class="bar"><i style="width:${Math.round(def.stats[k] * 100)}%"></i></div></div>`).join('');
+    const cur = state.paint[def.id] ?? def.colors[0];
+    $('paints').innerHTML = '';
+    def.colors.forEach(c => {
+      const b = document.createElement('button');
+      const hex = '#' + c.toString(16).padStart(6, '0');
+      b.style.background = hex; b.title = hex;
+      if (c === cur) b.classList.add('on');
+      b.onclick = () => {
+        state.paint[def.id] = c; store.set('paint', state.paint);
+        if (vehicle) vehicle.setPaint(c);
+        refreshMenu();
+      };
+      $('paints').appendChild(b);
+    });
+    $('mapList').innerHTML = '';
+    MAPS.forEach((m, i) => {
+      const b = document.createElement('button');
+      b.className = 'map-card' + (i === state.mapIdx ? ' on' : '');
+      b.innerHTML = `<div class="thumb" style="background:${m.thumb}"></div><div><b>${m.name}</b><small>${m.tag}</small></div>`;
+      b.title = m.desc;
+      b.onclick = () => {
+        if (state.mapIdx === i) return;
+        state.mapIdx = i; store.set('map', i);
+        refreshMenu(); ensureWorld();
+      };
+      $('mapList').appendChild(b);
+    });
+    document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === state.mode));
+    document.querySelectorAll('#qualSeg button').forEach(b => b.classList.toggle('on', b.dataset.q === state.quality));
+  }
+
+  function changeVehicle(d) {
+    state.vehIdx = (state.vehIdx + d + VEHICLES.length) % VEHICLES.length;
+    store.set('veh', state.vehIdx);
+    refreshMenu();
+    if (terrain) spawnVehicle();
+  }
+  $('vehPrev').onclick = () => changeVehicle(-1);
+  $('vehNext').onclick = () => changeVehicle(1);
+  document.querySelectorAll('#modeSeg button').forEach(b => b.onclick = () => { state.mode = b.dataset.mode; store.set('mode', state.mode); refreshMenu(); });
+  document.querySelectorAll('#qualSeg button').forEach(b => b.onclick = () => {
+    if (state.quality === b.dataset.q) return;
+    state.quality = b.dataset.q; store.set('quality', state.quality); applyQuality(); refreshMenu(); ensureWorld();
+  });
+  $('btnDrive').onclick = () => startRun();
+
+  function showMenu() {
+    state.phase = 'menu';
+    $('menu').classList.remove('hidden');
+    $('hud').classList.add('hidden');
+    $('pause').classList.add('hidden');
+    $('finish').classList.add('hidden');
+    arrow.visible = false;
+    refreshMenu();
+    updateCheckpointVisibility();
+    if (vehicle) placeAtCheckpoint(0);
+    menuCam.angle = vehicle ? vehicle.heading() + 2.4 : 0;
+  }
+
+  // ---------- run lifecycle ----------
+  function startRun() {
+    audio.init();
+    audio.setMuted(state.muted);
+    $('menu').classList.add('hidden');
+    $('pause').classList.add('hidden');
+    $('finish').classList.add('hidden');
+    $('hud').classList.remove('hidden');
+    placeAtCheckpoint(0);
+    particles.clear();
+    tracks.clear();
+    stunt.score = 0;
+    drownTimer = 0;
+    race.next = 1; race.time = 0; race.lastCp = 0;
+    camState.init = false;
+    upsideTimer = 0;
+    helpTimer = 12;
+    $('help').classList.remove('fade', 'hidden');
+    if (state.mode === 'race') {
+      state.phase = 'countdown';
+      race.countdown = 3.0; race.lastBeep = 4;
+    } else {
+      state.phase = 'playing';
+      popup('FREE ROAM', 'Explore · jump · flip for points');
+    }
+    updateCheckpointVisibility();
+    canvas.focus();
+  }
+
+  function finishRace() {
+    state.phase = 'finished';
+    const key = 'best_' + MAPS[state.mapIdx].id + '_' + VEHICLES[state.vehIdx].id;
+    const best = store.get(key, null);
+    const isBest = best === null || race.time < best;
+    if (isBest) store.set(key, race.time);
+    $('finishTime').textContent = fmtTime(race.time);
+    $('finishBest').textContent = isBest ? (best === null ? 'First time set!' : 'NEW BEST! (was ' + fmtTime(best) + ')') : 'Best: ' + fmtTime(best);
+    $('finish').classList.remove('hidden');
+    audio.chime();
+    updateCheckpointVisibility();
+    arrow.visible = false;
+  }
+
+  function setPaused(p) {
+    if (p && state.phase !== 'playing' && state.phase !== 'countdown') return;
+    if (p) { state.prevPhase = state.phase; state.phase = 'paused'; $('pause').classList.remove('hidden'); }
+    else if (state.phase === 'paused') { state.phase = state.prevPhase || 'playing'; $('pause').classList.add('hidden'); }
+  }
+
+  document.querySelectorAll('[data-act]').forEach(b => b.onclick = () => {
+    const a = b.dataset.act;
+    if (a === 'resume') setPaused(false);
+    else if (a === 'restart') startRun();
+    else if (a === 'menu') showMenu();
+  });
+  $('optSound').checked = !state.muted;
+  $('optSound').onchange = e => { state.muted = !e.target.checked; store.set('muted', state.muted); audio.setMuted(state.muted); };
+
+  const fmtTime = t => {
+    const m = Math.floor(t / 60), s = t - m * 60;
+    return m + ':' + (s < 10 ? '0' : '') + s.toFixed(2);
+  };
+
+  // ---------- HUD helpers ----------
+  function popup(text, sub, bad) {
+    const d = document.createElement('div');
+    d.className = 'popup' + (bad ? ' bad' : '');
+    d.innerHTML = text + (sub ? `<small>${sub}</small>` : '');
+    $('popups').appendChild(d);
+    while ($('popups').children.length > 3) $('popups').firstChild.remove();
+    setTimeout(() => d.remove(), 2300);
+  }
+  function bigText(t, go) {
+    const el = $('bigText');
+    el.textContent = t;
+    el.className = (go ? 'go ' : '') + 'anim';
+    void el.offsetWidth;
+  }
+  let hintText = '';
+  function hint(t) {
+    if (t === hintText) return;
+    hintText = t;
+    $('hint').textContent = t;
+    $('hint').classList.toggle('show', !!t);
+  }
+
+  const gctx = $('gauge').getContext('2d');
+  let lastGauge = '';
+  function drawGauge() {
+    const v = vehicle, kmh = Math.round(Math.abs(v.speedFwd) * 3.6);
+    const key = kmh + '|' + v.rpm.toFixed(2) + '|' + v.gearLabel;
+    if (key === lastGauge) return;
+    lastGauge = key;
+    const c = gctx, W = 230, cx = 115, cy = 118, R = 92;
+    c.clearRect(0, 0, W, W);
+    c.beginPath(); c.arc(cx, cy, R + 16, 0, Math.PI * 2);
+    c.fillStyle = 'rgba(12,14,18,0.62)'; c.fill();
+    c.lineWidth = 1; c.strokeStyle = 'rgba(255,255,255,0.12)'; c.stroke();
+    const a0 = Math.PI * 0.75, a1 = Math.PI * 2.25, span = a1 - a0;
+    c.lineCap = 'round';
+    c.lineWidth = 10; c.strokeStyle = 'rgba(255,255,255,0.1)';
+    c.beginPath(); c.arc(cx, cy, R, a0, a1); c.stroke();
+    c.strokeStyle = 'rgba(255,70,50,0.45)';
+    c.beginPath(); c.arc(cx, cy, R, a0 + span * 0.85, a1); c.stroke();
+    const rpm = clamp(v.rpm, 0, 1);
+    const grad = c.createLinearGradient(cx - R, cy, cx + R, cy);
+    grad.addColorStop(0, '#ff8a1f'); grad.addColorStop(1, rpm > 0.85 ? '#ff3b2a' : '#ffc24a');
+    c.strokeStyle = grad;
+    c.beginPath(); c.arc(cx, cy, R, a0, a0 + span * Math.max(0.01, rpm)); c.stroke();
+    c.lineCap = 'butt';
+    for (let i = 0; i <= 8; i++) {
+      const a = a0 + (span * i) / 8;
+      c.strokeStyle = i >= 7 ? 'rgba(255,90,70,0.9)' : 'rgba(255,255,255,0.55)';
+      c.lineWidth = 2;
+      c.beginPath();
+      c.moveTo(cx + Math.cos(a) * (R - 16), cy + Math.sin(a) * (R - 16));
+      c.lineTo(cx + Math.cos(a) * (R - 24), cy + Math.sin(a) * (R - 24));
+      c.stroke();
+    }
+    c.textAlign = 'center'; c.fillStyle = '#fff';
+    c.font = '400 52px "Russo One", sans-serif';
+    c.fillText(String(kmh), cx, cy + 14);
+    c.font = '700 14px Rajdhani, sans-serif'; c.fillStyle = 'rgba(255,255,255,0.6)';
+    c.fillText('KM/H', cx, cy + 36);
+    c.fillStyle = '#ff8a1f';
+    c.beginPath(); c.roundRect ? c.roundRect(cx - 17, cy + 46, 34, 28, 6) : c.rect(cx - 17, cy + 46, 34, 28); c.fill();
+    c.fillStyle = '#1a0e02'; c.font = '400 20px "Russo One", sans-serif';
+    c.fillText(v.gearLabel, cx, cy + 68);
+  }
+
+  const mctx = $('minimap').getContext('2d');
+  function drawMinimap() {
+    if (!minimapImg) return;
+    const c = mctx, S = 180, half = S / 2;
+    const view = 170; // metres radius shown
+    const scale = half / view; // px per metre
+    const imgScale = minimapImg.width / WORLD_SIZE; // image px per metre
+    const v = vehicle;
+    const f = _mmFwd.set(0, 0, 1).applyQuaternion(v.quat);
+    const rot = -Math.PI / 2 - Math.atan2(f.z, f.x);
+    c.clearRect(0, 0, S, S);
+    c.save();
+    c.beginPath(); c.arc(half, half, half - 2, 0, Math.PI * 2); c.clip();
+    c.fillStyle = '#111'; c.fillRect(0, 0, S, S);
+    c.translate(half, half);
+    c.rotate(rot);
+    c.scale(scale / imgScale, scale / imgScale);
+    c.translate(-(v.pos.x + WORLD_SIZE / 2) * imgScale, -(v.pos.z + WORLD_SIZE / 2) * imgScale);
+    c.drawImage(minimapImg, 0, 0);
+    c.restore();
+    // checkpoints
+    if (state.mode === 'race' && (state.phase === 'playing' || state.phase === 'countdown' || state.phase === 'paused')) {
+      const K = terrain.checkpoints.length;
+      for (const [idx, col] of [[(race.next + 1) % K, 'rgba(255,170,60,0.5)'], [race.next, race.next === 0 ? '#5f9' : '#ffb040']]) {
+        const cp = terrain.checkpoints[idx];
+        let dx = cp.x - v.pos.x, dz = cp.z - v.pos.z;
+        const cs = Math.cos(rot), sn = Math.sin(rot);
+        let px = (dx * cs - dz * sn) * scale, py = (dx * sn + dz * cs) * scale;
+        const d = Math.hypot(px, py), maxd = half - 10;
+        if (d > maxd) { px *= maxd / d; py *= maxd / d; }
+        c.beginPath(); c.arc(half + px, half + py, idx === race.next ? 6 : 4, 0, Math.PI * 2);
+        c.fillStyle = col; c.fill();
+        c.lineWidth = 2; c.strokeStyle = 'rgba(0,0,0,0.6)'; c.stroke();
+      }
+    }
+    // player arrow
+    c.save(); c.translate(half, half);
+    c.beginPath(); c.moveTo(0, -9); c.lineTo(6.5, 7); c.lineTo(0, 3.5); c.lineTo(-6.5, 7); c.closePath();
+    c.fillStyle = '#fff'; c.fill(); c.lineWidth = 2; c.strokeStyle = '#ff8a1f'; c.stroke();
+    c.restore();
+    c.beginPath(); c.arc(half, half, half - 2, 0, Math.PI * 2);
+    c.lineWidth = 3; c.strokeStyle = 'rgba(255,255,255,0.25)'; c.stroke();
+  }
+  const _mmFwd = new THREE.Vector3();
+
+  function updateModeBox() {
+    if (state.mode === 'race') {
+      $('modeTitle').textContent = 'Checkpoint Rush · ' + MAPS[state.mapIdx].name;
+      $('modeMain').textContent = fmtTime(race.time);
+      const K = terrain.checkpoints.length;
+      const passed = race.next === 0 ? K - 1 : race.next - 1;
+      const best = store.get('best_' + MAPS[state.mapIdx].id + '_' + VEHICLES[state.vehIdx].id, null);
+      $('modeSub').textContent = 'Checkpoint ' + passed + ' / ' + K + (best !== null ? '\nBest ' + fmtTime(best) : '');
+    } else {
+      $('modeTitle').textContent = 'Free Roam · ' + MAPS[state.mapIdx].name;
+      $('modeMain').textContent = stunt.score.toLocaleString() + ' pts';
+      $('modeSub').textContent = 'Best stunt ' + stunt.best.toLocaleString();
+    }
+  }
+
+  // ---------- input ----------
+  const keys = {};
+  const input = { throttle: 0, brake: 0, steer: 0, handbrake: false, nitro: false, pitch: 0, yaw: 0, roll: 0, locked: true };
+  window.addEventListener('keydown', e => {
+    if (['Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) e.preventDefault();
+    if (e.repeat) { keys[e.code] = true; return; }
+    keys[e.code] = true;
+    onKeyPress(e.code);
+  });
+  window.addEventListener('keyup', e => { keys[e.code] = false; });
+  window.addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) setPaused(true); });
+
+  function onKeyPress(code) {
+    if (state.phase === 'menu') {
+      if (code === 'Enter') startRun();
+      else if (code === 'ArrowLeft') changeVehicle(-1);
+      else if (code === 'ArrowRight') changeVehicle(1);
+      return;
+    }
+    if (code === 'Escape' || code === 'KeyP') {
+      if (state.phase === 'paused') setPaused(false); else setPaused(true);
+      return;
+    }
+    if (state.phase === 'finished' && code === 'Enter') { startRun(); return; }
+    if (state.phase !== 'playing') return;
+    if (code === 'KeyR') { vehicle.flipUpright(); for (const w of vehicle.wheels) tracks.break(w.i); }
+    else if (code === 'KeyT') respawnCheckpoint();
+    else if (code === 'KeyC') { state.camMode = (state.camMode + 1) % 4; camState.init = false; popup(['Chase cam', 'Far cam', 'Hood cam', 'Cinematic cam'][state.camMode]); }
+    else if (code === 'KeyH') { const h = $('help'); h.classList.toggle('hidden'); h.classList.remove('fade'); helpTimer = 0; }
+    else if (code === 'KeyM') { state.muted = !state.muted; store.set('muted', state.muted); audio.setMuted(state.muted); $('optSound').checked = !state.muted; popup(state.muted ? 'Sound off' : 'Sound on'); }
+  }
+
+  function respawnCheckpoint() {
+    if (state.mode === 'race') placeAtCheckpoint(race.lastCp);
+    else {
+      // nearest point on the trail
+      let best = 0, bd = 1e18;
+      terrain.checkpoints.forEach((cp, i) => { const d = (cp.x - vehicle.pos.x) ** 2 + (cp.z - vehicle.pos.z) ** 2; if (d < bd) { bd = d; best = i; } });
+      placeAtCheckpoint(best);
+    }
+    camState.init = false;
+  }
+
+  function readInput() {
+    let up = (keys.KeyW || keys.ArrowUp) ? 1 : 0, down = (keys.KeyS || keys.ArrowDown) ? 1 : 0;
+    let steer = ((keys.KeyD || keys.ArrowRight) ? 1 : 0) - ((keys.KeyA || keys.ArrowLeft) ? 1 : 0);
+    let hb = !!keys.Space, nitro = !!(keys.ShiftLeft || keys.ShiftRight);
+    let roll = (keys.KeyE ? 1 : 0) - (keys.KeyQ ? 1 : 0);
+    input.padPitch = 0;
+    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (const p of pads) {
+      if (!p) continue;
+      const ax = p.axes[0] || 0;
+      if (Math.abs(ax) > 0.12) steer = ax;
+      const rt = p.buttons[7] ? p.buttons[7].value : 0, lt = p.buttons[6] ? p.buttons[6].value : 0;
+      up = Math.max(up, rt); down = Math.max(down, lt);
+      if (p.buttons[0] && p.buttons[0].pressed) hb = true;
+      if (p.buttons[2] && p.buttons[2].pressed) nitro = true;
+      if (p.buttons[4] && p.buttons[4].pressed) roll = -1;
+      if (p.buttons[5] && p.buttons[5].pressed) roll = 1;
+      const ay = p.axes[1] || 0;
+      input.padPitch = Math.abs(ay) > 0.2 ? ay : 0;
+      break;
+    }
+    input.throttle = up; input.brake = down; input.steer = steer;
+    input.handbrake = hb; input.nitro = nitro; input.roll = roll;
+    input.pitch = input.padPitch ? input.padPitch : up - down;
+    input.yaw = steer;
+    input.locked = state.phase !== 'playing';
+    return input;
+  }
+
+  // mouse drag orbit
+  const drag = { active: false, x: 0, y: 0, yaw: 0, pitch: 0, idle: 99 };
+  canvas.addEventListener('pointerdown', e => { drag.active = true; drag.x = e.clientX; drag.y = e.clientY; canvas.setPointerCapture(e.pointerId); });
+  canvas.addEventListener('pointermove', e => {
+    if (!drag.active) return;
+    drag.yaw -= (e.clientX - drag.x) * 0.006; drag.pitch = clamp(drag.pitch + (e.clientY - drag.y) * 0.004, -0.5, 0.9);
+    drag.x = e.clientX; drag.y = e.clientY; drag.idle = 0;
+  });
+  const endDrag = () => { drag.active = false; };
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
+
+  // ---------- camera ----------
+  const camState = { init: false, yaw: 0, pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 62 };
+  const menuCam = { angle: 0 };
+  const _cTmp = new THREE.Vector3(), _cFwd = new THREE.Vector3(), _cQ = new THREE.Quaternion(), _cLook = new THREE.Vector3();
+  const _qFlip = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
+
+  function clampCamAboveGround(p, minH) {
+    const gh = terrain.getHeight(p.x, p.z);
+    if (p.y < gh + minH) p.y = gh + minH;
+  }
+
+  function updateCamera(dt) {
+    const v = vehicle, def = v.def, cam = def.cam;
+    if (!drag.active) {
+      drag.idle += dt;
+      if (drag.idle > 1.5) { drag.yaw *= Math.exp(-3 * dt); drag.pitch *= Math.exp(-3 * dt); }
+    }
+    if (state.phase === 'menu') {
+      menuCam.angle += dt * 0.12;
+      const a = menuCam.angle + drag.yaw, d = cam.dist * 0.95;
+      _cTmp.set(v.pos.x + Math.sin(a) * d, v.pos.y + cam.height * 0.55 + drag.pitch * 4, v.pos.z + Math.cos(a) * d);
+      clampCamAboveGround(_cTmp, 1.0);
+      camera.position.copy(_cTmp);
+      // keep the car slightly left-of-centre so the right-hand panel doesn't cover it
+      _cLook.set(v.pos.x, v.pos.y + 0.5, v.pos.z);
+      camera.lookAt(_cLook);
+      camera.fov = 50; camera.updateProjectionMatrix();
+      return;
+    }
+    _cFwd.set(0, 0, 1).applyQuaternion(v.quat);
+    const flatLen = Math.hypot(_cFwd.x, _cFwd.z);
+    let targetYaw = flatLen > 0.2 ? Math.atan2(_cFwd.x, _cFwd.z) : camState.yaw;
+    // when reversing quickly, look the way we're travelling
+    if (v.speedFwd < -6) targetYaw += Math.PI;
+    if (!camState.init) { camState.yaw = targetYaw; }
+    const mode = state.camMode;
+    if (mode === 2) { // hood
+      _cTmp.set(...cam.hood).applyQuaternion(v.quat).add(v.pos);
+      camera.position.copy(_cTmp);
+      _cQ.copy(v.quat).multiply(_qFlip);
+      if (!camState.init) camera.quaternion.copy(_cQ); else camera.quaternion.slerp(_cQ, 1 - Math.exp(-14 * dt));
+      camState.init = true;
+      const fov = 72 + Math.min(18, Math.abs(v.speedFwd) * 0.25);
+      camera.fov += (fov - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix();
+      return;
+    }
+    if (mode === 3) { // cinematic slow orbit
+      menuCam.angle += dt * 0.25;
+      const a = menuCam.angle + drag.yaw, d = cam.dist * 1.2;
+      _cTmp.set(v.pos.x + Math.sin(a) * d, v.pos.y + cam.height * 0.7, v.pos.z + Math.cos(a) * d);
+      clampCamAboveGround(_cTmp, 1.2);
+      camera.position.lerp(_cTmp, camState.init ? 1 - Math.exp(-5 * dt) : 1);
+      camState.init = true;
+      camera.lookAt(v.pos.x, v.pos.y + cam.look * 0.6, v.pos.z);
+      camera.fov = 55; camera.updateProjectionMatrix();
+      return;
+    }
+    camState.yaw = lerpAngle(camState.yaw, targetYaw, camState.init ? 1 - Math.exp(-3.5 * dt) : 1);
+    const far = mode === 1 ? 1.6 : 1;
+    const dist = cam.dist * far, hgt = cam.height * far;
+    const yaw = camState.yaw + drag.yaw;
+    const pitchUp = drag.pitch;
+    _cTmp.set(v.pos.x - Math.sin(yaw) * dist * Math.cos(pitchUp), v.pos.y + hgt + Math.sin(pitchUp) * dist, v.pos.z - Math.cos(yaw) * dist * Math.cos(pitchUp));
+    clampCamAboveGround(_cTmp, 1.3);
+    if (!camState.init) camState.pos.copy(_cTmp);
+    else {
+      // stiff horizontally, softer vertically (smooths bumps)
+      const kH = 1 - Math.exp(-10 * dt), kV = 1 - Math.exp(-5 * dt);
+      camState.pos.x += (_cTmp.x - camState.pos.x) * kH;
+      camState.pos.z += (_cTmp.z - camState.pos.z) * kH;
+      camState.pos.y += (_cTmp.y - camState.pos.y) * kV;
+    }
+    clampCamAboveGround(camState.pos, 1.0);
+    camera.position.copy(camState.pos);
+    _cLook.set(v.pos.x, v.pos.y + cam.look, v.pos.z);
+    if (!camState.init) camState.look.copy(_cLook); else camState.look.lerp(_cLook, 1 - Math.exp(-14 * dt));
+    camera.lookAt(camState.look);
+    camState.init = true;
+    const fov = 62 + Math.min(16, Math.abs(v.speedFwd) * 0.3) + (v.nitroActive ? 6 : 0);
+    camera.fov += (fov - camera.fov) * Math.min(1, dt * 3);
+    camera.updateProjectionMatrix();
+  }
+
+  // ---------- per-frame gameplay ----------
+  const _e1 = new THREE.Vector3(), _e2 = new THREE.Vector3();
+  const dustCol = new THREE.Color(), sprayCol = new THREE.Color(0xdaeef8), exhaustCol = new THREE.Color(0x8a8a8a), nitroCol = new THREE.Color(0xff8a2a);
+
+  function emitEffects(dt) {
+    const v = vehicle, map = MAPS[state.mapIdx];
+    dustCol.set(map.dust);
+    const amt = map.dustAmount;
+    for (const w of v.wheels) {
+      if (!w.contact) { tracks.break(w.i); continue; }
+      const speed = Math.abs(w.vLong);
+      const slide = Math.min(1, w.slipLat * 0.12 + w.slip * 1.2);
+      // tyre tracks
+      tracks.add(w.i, w.point, w.normal, w.side, w.width * 0.9, clamp(0.35 + slide + w.load / (v.mass * 4), 0.2, 1));
+      // dust
+      const intensity = (slide * 1.4 + Math.max(0, speed - 4) * 0.03) * amt;
+      let n = intensity * dt * 60;
+      while (n > 0) {
+        if (n < 1 && Math.random() > n) break;
+        n -= 1;
+        const sz = (0.8 + Math.random() * 1.2) * (0.6 + w.r);
+        if (w.wet) {
+          particles.emit(w.point.x, w.point.y + 0.2, w.point.z, (Math.random() - 0.5) * 3 - v.vel.x * 0.1, 2.5 + Math.random() * 3, (Math.random() - 0.5) * 3 - v.vel.z * 0.1, sprayCol, sz * 0.6, 0.9, 0.7, 1.2, 9);
+        } else {
+          particles.emit(w.point.x + (Math.random() - 0.5) * 0.4, w.point.y + 0.15, w.point.z + (Math.random() - 0.5) * 0.4,
+            -v.vel.x * 0.15 + (Math.random() - 0.5) * 1.5, 0.6 + Math.random() * 1.4, -v.vel.z * 0.15 + (Math.random() - 0.5) * 1.5,
+            dustCol, sz, 1.4 + Math.random() * 1.2, 0.42, 2.6, -0.2);
+        }
+      }
+    }
+    // water splash when driving through
+    if (v.inWater > 0.05 && v.speed > 2) {
+      const n = Math.min(8, v.speed * 0.3);
+      for (let i = 0; i < n; i++) {
+        particles.emit(v.pos.x + (Math.random() - 0.5) * 2, terrain.waterLevel + 0.1, v.pos.z + (Math.random() - 0.5) * 2,
+          (Math.random() - 0.5) * 5, 3 + Math.random() * 4, (Math.random() - 0.5) * 5, sprayCol, 0.9, 0.8, 0.8, 1.5, 9);
+      }
+    }
+    // exhaust / nitro
+    const rear = _e1.set(0, v.def.hull.y0 + 0.3, v.def.hull.z0 - 0.1).applyQuaternion(v.quat).add(v.pos);
+    if (v.nitroActive) {
+      for (let i = 0; i < 3; i++) {
+        _e2.set((Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 0.3, -3 - Math.random() * 2).applyQuaternion(v.quat);
+        particles.emit(rear.x, rear.y, rear.z, _e2.x + v.vel.x * 0.6, _e2.y + v.vel.y * 0.6, _e2.z + v.vel.z * 0.6, nitroCol, 0.5, 0.25, 0.9, 1.5, 0);
+      }
+    } else if (Math.abs(v.throttle) > 0.5 && Math.random() < 0.3) {
+      particles.emit(rear.x, rear.y, rear.z, v.vel.x * 0.5, 0.5, v.vel.z * 0.5, exhaustCol, 0.25, 0.8, 0.15, 1.2, -0.3);
+    }
+  }
+
+  function handleVehicleEvents() {
+    const v = vehicle;
+    for (const e of v.events) {
+      if (e.type === 'land') {
+        if (e.impact > 4) audio.thud(e.impact);
+        if (state.phase !== 'playing') continue;
+        if (e.air < 0.7) continue;
+        if (!e.clean) { if (e.air > 1) popup('WIPEOUT', 'land on your wheels!', true); continue; }
+        const TWO = Math.PI * 2;
+        const flips = Math.floor((Math.abs(e.pitch) + 0.9) / TWO);
+        const rolls = Math.floor((Math.abs(e.roll) + 0.9) / TWO);
+        const spins = Math.floor((Math.abs(e.yaw) + 0.6) / Math.PI); // 180s
+        let pts = Math.round(e.air * 100);
+        const parts = [];
+        if (flips) { pts += flips * 750; parts.push((flips > 1 ? flips + 'x ' : '') + (e.pitch > 0 ? 'Front' : 'Back') + 'flip'); }
+        if (rolls) { pts += rolls * 650; parts.push((rolls > 1 ? rolls + 'x ' : '') + 'Barrel roll'); }
+        if (spins) { pts += spins * 220; parts.push(spins * 180 + '° spin'); }
+        let title = parts.length ? parts.join(' + ') : (e.air > 2.2 ? 'HUGE AIR' : e.air > 1.3 ? 'BIG AIR' : 'AIR');
+        stunt.score += pts;
+        stunt.best = Math.max(stunt.best, pts);
+        popup(title, '+' + pts + '  ·  ' + e.air.toFixed(1) + 's air');
+        if (parts.length) audio.chime();
+      } else if (e.type === 'hit') {
+        audio.thud(e.strength * 0.8);
+      }
+    }
+    v.events.length = 0;
+  }
+
+  function updateRace(dt) {
+    if (state.mode !== 'race') return;
+    const K = terrain.checkpoints.length;
+    if (state.phase === 'countdown') {
+      race.countdown -= dt;
+      const n = Math.ceil(race.countdown);
+      if (n !== race.lastBeep && n > 0) { race.lastBeep = n; bigText(String(n)); audio.blip(520, 0.2, 'square', 0.18); }
+      if (race.countdown <= 0) {
+        state.phase = 'playing';
+        bigText('GO!', true); audio.blip(1040, 0.45, 'square', 0.2);
+        setTimeout(() => { if ($('bigText').textContent === 'GO!') $('bigText').textContent = ''; }, 900);
+      }
+      return;
+    }
+    if (state.phase !== 'playing') return;
+    race.time += dt;
+    const cp = terrain.checkpoints[race.next];
+    const v = vehicle;
+    const dx = v.pos.x - cp.x, dz = v.pos.z - cp.z, dy = v.pos.y - cp.y;
+    if (dx * dx + dz * dz < 8.5 * 8.5 && dy < 14 && dy > -4) {
+      race.lastCp = race.next;
+      if (race.next === 0) { finishRace(); return; }
+      audio.chime();
+      popup('CHECKPOINT', race.next + ' / ' + K + '  ·  ' + fmtTime(race.time));
+      race.next = (race.next + 1) % K;
+      updateCheckpointVisibility();
+    }
+  }
+
+  function updateArrow(dt) {
+    const show = state.mode === 'race' && (state.phase === 'playing' || state.phase === 'countdown') && state.camMode !== 2;
+    arrow.visible = show;
+    if (!show) return;
+    const v = vehicle, cp = terrain.checkpoints[race.next];
+    arrow.position.set(v.pos.x, v.pos.y + v.def.hull.y1 + 1.4, v.pos.z);
+    arrow.lookAt(cp.x, arrow.position.y, cp.z);
+    const s = 1 + Math.sin(state.time * 5) * 0.06;
+    arrow.scale.set(s, s, s);
+  }
+
+  function updateHints(dt) {
+    const v = vehicle;
+    _e1.set(0, 1, 0).applyQuaternion(v.quat);
+    if (state.phase === 'playing' && _e1.y < 0.3 && v.speed < 3) upsideTimer += dt; else upsideTimer = 0;
+    if (state.phase === 'playing' && v.inWater > 1.1) drownTimer += dt; else drownTimer = 0;
+    if (drownTimer > 3) {
+      drownTimer = 0;
+      respawnCheckpoint();
+      popup('ENGINE FLOODED', 'respawned at checkpoint', true);
+    }
+    if (upsideTimer > 1.2) hint('Stuck? Press R to flip upright');
+    else if (drownTimer > 0) hint('Too deep! Engine flooding…');
+    else hint('');
+    if (helpTimer > 0) {
+      helpTimer -= dt;
+      if (helpTimer <= 0) $('help').classList.add('fade');
+    }
+  }
+
+  // ---------- main loop ----------
+  let last = performance.now(), acc = 0, hudTimer = 0;
+  const _sunPos = new THREE.Vector3();
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+    let dt = (now - last) / 1000; last = now;
+    if (!(dt > 0)) dt = 0;
+    if (dt > 0.1) dt = 0.1;
+    if (!terrain || !vehicle || state.phase === 'loading') return;
+    state.time += dt;
+
+    const inp = readInput();
+    if (state.phase !== 'paused') {
+      acc += dt;
+      let steps = 0;
+      while (acc >= PHYS_DT && steps < 40) { vehicle.step(PHYS_DT, inp); acc -= PHYS_DT; steps++; }
+      if (steps >= 40) acc = 0;
+      vehicle.syncVisual(dt);
+      updateRace(dt);
+      handleVehicleEvents();
+      if (state.phase !== 'menu') emitEffects(dt);
+      particles.update(dt);
+      tracks.update();
+      updateHints(dt);
+    }
+
+    updateCamera(dt);
+    updateArrow(dt);
+    terrain.update(state.time);
+    // spin the active checkpoint ring
+    for (const o of checkpointObjs) if (o.group.visible) o.ring.rotation.z += dt * 0.6;
+
+    // shadow camera follows the car
+    _sunPos.copy(vehicle.pos).addScaledVector(sunDir, 200);
+    sun.position.copy(_sunPos);
+    sun.target.position.copy(vehicle.pos);
+    sky.mesh.position.copy(camera.position);
+
+    const ps = pointScale();
+    particles.material.uniforms.uScale.value = ps;
+    if (weather) weather.update(state.time, camera.position, ps);
+
+    // audio
+    const active = state.phase === 'playing' || state.phase === 'countdown' || state.phase === 'finished';
+    let slip = 0;
+    for (const w of vehicle.wheels) if (w.contact) slip = Math.max(slip, Math.min(1, w.slipLat * 0.08 + w.slip));
+    audio.update(vehicle.rpm, vehicle.throttle, slip * Math.min(1, vehicle.speed / 4), vehicle.speed, active, vehicle.nitroActive, vehicle.def.sound);
+
+    // HUD
+    if (state.phase !== 'menu') {
+      hudTimer -= dt;
+      drawGauge();
+      drawMinimap();
+      $('nitroFill').style.width = (vehicle.nitro * 100).toFixed(1) + '%';
+      $('nitroFill').classList.toggle('on', vehicle.nitroActive);
+      if (hudTimer <= 0) { hudTimer = 0.05; updateModeBox(); }
+    }
+
+    renderer.render(scene, camera);
+  }
+
+  // ---------- boot ----------
+  applyQuality();
+  refreshMenu();
+  ensureWorld(() => { showMenu(); });
+  requestAnimationFrame(t => { last = t; frame(t); });
+
+  // debug hook for testing in the console
+  window.__game = { state, get vehicle() { return vehicle; }, get terrain() { return terrain; }, race, keys, startRun, showMenu };
+})();

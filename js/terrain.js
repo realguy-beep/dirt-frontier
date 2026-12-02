@@ -1,0 +1,492 @@
+'use strict';
+// ---------- Heightfield terrain, road carving, props and obstacle queries ----------
+
+const WORLD_SIZE = 1024;
+
+// Merge non-indexed geometries (position, normal, color) into one BufferGeometry
+function mergeGeoms(list) {
+  let total = 0;
+  const parts = list.map(g => {
+    const ng = g.index ? g.toNonIndexed() : g;
+    if (!ng.attributes.normal) ng.computeVertexNormals();
+    total += ng.attributes.position.count;
+    return ng;
+  });
+  const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3), col = new Float32Array(total * 3);
+  let o = 0;
+  for (const g of parts) {
+    const n = g.attributes.position.count;
+    pos.set(g.attributes.position.array.subarray(0, n * 3), o * 3);
+    nor.set(g.attributes.normal.array.subarray(0, n * 3), o * 3);
+    if (g.attributes.color) col.set(g.attributes.color.array.subarray(0, n * 3), o * 3);
+    else col.fill(1, o * 3, (o + n) * 3);
+    o += n;
+  }
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+  out.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return out;
+}
+
+// Give every vertex of a (non-indexed, flat) geometry a colour computed per face.
+function paintGeom(geom, fn) {
+  const g = geom.index ? geom.toNonIndexed() : geom;
+  g.computeVertexNormals();
+  const p = g.attributes.position, n = g.attributes.normal, cnt = p.count;
+  const col = new Float32Array(cnt * 3), c = new THREE.Color();
+  for (let f = 0; f < cnt; f += 3) {
+    const cy = (p.getY(f) + p.getY(f + 1) + p.getY(f + 2)) / 3;
+    const ny = (n.getY(f) + n.getY(f + 1) + n.getY(f + 2)) / 3;
+    fn(c, cy, ny, f / 3);
+    for (let k = 0; k < 3; k++) { col[(f + k) * 3] = c.r; col[(f + k) * 3 + 1] = c.g; col[(f + k) * 3 + 2] = c.b; }
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return g;
+}
+
+const PropLib = {
+  build(spec) {
+    const rnd = mulberry32(42);
+    const base = new THREE.Color(spec.color ?? 0x556b2f);
+    const snow = new THREE.Color(0xf4f7fb);
+    const bark = new THREE.Color(0x4a3426);
+    const tint = (c, k) => { c.copy(base).multiplyScalar(k); };
+    switch (spec.kind) {
+      case 'pine': {
+        const trunk = paintGeom(new THREE.CylinderGeometry(0.16, 0.28, 2.4, 6).translate(0, 1.2, 0), c => c.copy(bark));
+        const cones = [[1.75, 2.8, 2.9], [1.35, 2.5, 4.1], [0.9, 2.1, 5.3]].map(([r, h, y]) =>
+          new THREE.ConeGeometry(r, h, 8).translate(0, y, 0));
+        const leaves = cones.map((g, li) => paintGeom(g, (c, cy, ny) => {
+          tint(c, 0.85 + rnd() * 0.3);
+          if (ny < 0) c.multiplyScalar(0.55);
+          if (spec.snow && ny > 0.2) c.lerp(snow, 0.75 + rnd() * 0.2);
+        }));
+        return { geom: mergeGeoms([trunk, ...leaves]), r: 0.38, top: 6.2 };
+      }
+      case 'broadleaf': {
+        const trunk = paintGeom(new THREE.CylinderGeometry(0.18, 0.3, 3.0, 6).translate(0, 1.5, 0), c => c.copy(bark));
+        const blob = (r, x, y, z) => {
+          const g = new THREE.IcosahedronGeometry(r, 1);
+          const p = g.attributes.position;
+          for (let i = 0; i < p.count; i++) {
+            const k = 1 + (Math.sin(p.getX(i) * 3.1 + p.getY(i) * 2.3) * 0.5 + Math.cos(p.getZ(i) * 2.7) * 0.5) * 0.12;
+            p.setXYZ(i, p.getX(i) * k, p.getY(i) * k * 0.82, p.getZ(i) * k);
+          }
+          g.translate(x, y, z);
+          return paintGeom(g, (c, cy, ny) => { tint(c, 0.8 + rnd() * 0.35); if (ny < -0.2) c.multiplyScalar(0.6); });
+        };
+        return { geom: mergeGeoms([trunk, blob(1.9, 0, 3.8, 0), blob(1.3, 0.9, 3.2, 0.5), blob(1.2, -0.8, 4.4, -0.4)]), r: 0.42, top: 5.6 };
+      }
+      case 'cactus': {
+        const g = new THREE.Color(0x5a8040);
+        const pc = (geo) => paintGeom(geo, (c, cy, ny) => { c.copy(g).multiplyScalar(0.85 + rnd() * 0.25); });
+        const parts = [
+          pc(new THREE.CylinderGeometry(0.3, 0.36, 4.2, 8).translate(0, 2.1, 0)),
+          pc(new THREE.SphereGeometry(0.3, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 4.2, 0)),
+          pc(new THREE.CylinderGeometry(0.2, 0.2, 0.75, 6).rotateZ(Math.PI / 2).translate(0.5, 1.8, 0)),
+          pc(new THREE.CylinderGeometry(0.2, 0.2, 1.4, 6).translate(0.85, 2.45, 0)),
+          pc(new THREE.CylinderGeometry(0.18, 0.18, 0.7, 6).rotateZ(Math.PI / 2).translate(-0.45, 2.5, 0)),
+          pc(new THREE.CylinderGeometry(0.18, 0.18, 1.1, 6).translate(-0.78, 3.0, 0)),
+        ];
+        return { geom: mergeGeoms(parts), r: 0.4, top: 4.4 };
+      }
+      case 'rock': {
+        const g = new THREE.IcosahedronGeometry(1, 1);
+        const p = g.attributes.position;
+        const n = new SimplexNoise(7);
+        for (let i = 0; i < p.count; i++) {
+          const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+          const k = 1 + n.noise2(x * 1.7 + z, y * 1.7 - z) * 0.28;
+          p.setXYZ(i, x * k * 1.15, y * k * 0.7, z * k);
+        }
+        g.translate(0, 0.25, 0);
+        const geo = paintGeom(g, (c, cy, ny) => {
+          tint(c, 0.8 + rnd() * 0.35);
+          if (spec.snow && ny > 0.35) c.lerp(snow, 0.85);
+        });
+        return { geom: geo, r: 0.95, top: 1.0, rockScale: true };
+      }
+      case 'deadtree': {
+        const wood = new THREE.Color(0x6a5a4a);
+        const pw = (geo) => paintGeom(geo, c => c.copy(wood).multiplyScalar(0.8 + rnd() * 0.3));
+        const parts = [pw(new THREE.CylinderGeometry(0.1, 0.22, 3.4, 5).translate(0, 1.7, 0))];
+        const br = [[0.9, 2.2, 0.6, 0.9], [-0.8, 2.6, -0.5, -1.0], [0.4, 3.0, -0.7, 0.6]];
+        for (const [x, y, z, a] of br) {
+          const b = new THREE.CylinderGeometry(0.04, 0.08, 1.4, 4);
+          b.rotateZ(a); b.rotateY(Math.atan2(z, x));
+          b.translate(x * 0.5, y, z * 0.5);
+          parts.push(pw(b));
+        }
+        return { geom: mergeGeoms(parts), r: 0.25, top: 3.4 };
+      }
+      case 'shrub':
+      default: {
+        const g = new THREE.IcosahedronGeometry(0.7, 0);
+        g.scale(1, 0.65, 1); g.translate(0, 0.3, 0);
+        return { geom: paintGeom(g, c => tint(c, 0.75 + rnd() * 0.4)), r: 0, top: 0.8 };
+      }
+    }
+  },
+};
+
+class Terrain {
+  constructor(map, quality, scene) {
+    this.map = map; this.scene = scene; this.quality = quality;
+    this.size = WORLD_SIZE; this.half = WORLD_SIZE / 2;
+    this.seg = quality === 'low' ? 320 : 512;
+    this.cell = this.size / this.seg;
+    this.vn = this.seg + 1;
+    this.noise = new SimplexNoise(map.seed);
+    this.rand = mulberry32(map.seed * 7 + 3);
+    this.waterLevel = map.water ? map.water.level : null;
+    this.meshes = [];
+    this.obstacles = new Map();
+    this.generateHeights();
+    this.generateRoute();
+    this.carveRoad();
+    this.buildMesh();
+    this.buildWater();
+    this.scatterProps();
+  }
+
+  generateHeights() {
+    const vn = this.vn, H = this.heights = new Float32Array(vn * vn), n = this.noise;
+    for (let j = 0; j < vn; j++) {
+      const z = -this.half + j * this.cell;
+      for (let i = 0; i < vn; i++) {
+        const x = -this.half + i * this.cell;
+        let h = this.map.height(x, z, n);
+        const e = Math.max(Math.abs(x), Math.abs(z));
+        if (e > 400) {
+          const w = smoothstep(400, 505, e);
+          h += w * (70 + n.fbm(x * 0.01, z * 0.01, 3) * 20);
+        }
+        H[j * vn + i] = h;
+      }
+    }
+  }
+
+  // Height exactly matching the rendered triangles
+  getHeight(x, z) {
+    const fx = (x + this.half) / this.cell, fz = (z + this.half) / this.cell;
+    let i = Math.floor(fx), j = Math.floor(fz);
+    const s = this.seg;
+    if (i < 0) i = 0; else if (i > s - 1) i = s - 1;
+    if (j < 0) j = 0; else if (j > s - 1) j = s - 1;
+    let tx = fx - i, tz = fz - j;
+    tx = tx < 0 ? 0 : tx > 1 ? 1 : tx;
+    tz = tz < 0 ? 0 : tz > 1 ? 1 : tz;
+    const vn = this.vn, H = this.heights, k = j * vn + i;
+    if (tx + tz <= 1) return H[k] + (H[k + 1] - H[k]) * tx + (H[k + vn] - H[k]) * tz;
+    const h11 = H[k + vn + 1];
+    return h11 + (H[k + vn] - h11) * (1 - tx) + (H[k + 1] - h11) * (1 - tz);
+  }
+
+  getNormal(x, z, out) {
+    const e = this.cell;
+    const hl = this.getHeight(x - e, z), hr = this.getHeight(x + e, z);
+    const hd = this.getHeight(x, z - e), hu = this.getHeight(x, z + e);
+    return out.set(hl - hr, 2 * e, hd - hu).normalize();
+  }
+
+  generateRoute() {
+    const n = this.noise, K = 12, ctrl = [];
+    const phase = this.rand() * Math.PI * 2;
+    for (let k = 0; k < K; k++) {
+      const a = phase + (k / K) * Math.PI * 2;
+      const r = 255 + n.noise2(k * 0.9 + 5.3, 2.1) * 85;
+      ctrl.push([Math.cos(a) * r, Math.sin(a) * r]);
+    }
+    const pts = [];
+    const cr = (p0, p1, p2, p3, t) => {
+      const t2 = t * t, t3 = t2 * t;
+      return 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
+    };
+    for (let k = 0; k < K; k++) {
+      const p0 = ctrl[(k - 1 + K) % K], p1 = ctrl[k], p2 = ctrl[(k + 1) % K], p3 = ctrl[(k + 2) % K];
+      const steps = Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / 3);
+      for (let s = 0; s < steps; s++) {
+        const t = s / steps;
+        pts.push({ x: cr(p0[0], p1[0], p2[0], p3[0], t), z: cr(p0[1], p1[1], p2[1], p3[1], t), h: 0 });
+      }
+    }
+    const N = pts.length, wl = this.waterLevel;
+    let hs = pts.map(p => this.getHeight(p.x, p.z));
+    if (wl !== null) hs = hs.map(h => Math.max(h, wl + 1.2));
+    for (let pass = 0; pass < 4; pass++) {
+      const out = new Array(N), R = 9;
+      for (let i = 0; i < N; i++) {
+        let s = 0;
+        for (let k = -R; k <= R; k++) s += hs[(i + k + N) % N];
+        out[i] = s / (2 * R + 1);
+      }
+      hs = out;
+    }
+    // relax the profile until no stretch is steeper than MAX_GRADE (turns cliffs into ramps/cuttings)
+    const MAX_GRADE = 0.17;
+    const seg = pts.map((p, i) => { const q = pts[(i + 1) % N]; return Math.hypot(q.x - p.x, q.z - p.z); });
+    for (let it = 0; it < 5000; it++) {
+      let worst = 0;
+      for (let i = 0; i < N; i++) {
+        const j = (i + 1) % N, lim = MAX_GRADE * seg[i], d = hs[j] - hs[i];
+        const ex = Math.abs(d) - lim;
+        if (ex > 0) {
+          const s = Math.sign(d) * ex * 0.5;
+          hs[i] += s; hs[j] -= s;
+          worst = Math.max(worst, ex);
+        }
+      }
+      if (worst < 0.01) break;
+    }
+    if (wl !== null) hs = hs.map(h => Math.max(h, wl + 1.2));
+    pts.forEach((p, i) => { p.h = hs[i]; });
+    this.route = pts;
+    // checkpoints spaced along arc length
+    const cum = [0];
+    for (let i = 1; i <= N; i++) {
+      const a = pts[i - 1], b = pts[i % N];
+      cum.push(cum[i - 1] + Math.hypot(b.x - a.x, b.z - a.z));
+    }
+    this.routeLength = cum[N];
+    const NC = 10;
+    this.checkpoints = [];
+    let idx = 0;
+    for (let c = 0; c < NC; c++) {
+      const target = (c / NC) * this.routeLength;
+      while (idx < N - 1 && cum[idx + 1] < target) idx++;
+      const p = pts[idx], nx = pts[(idx + 3) % N], pv = pts[(idx - 3 + N) % N];
+      const dx = nx.x - pv.x, dz = nx.z - pv.z, l = Math.hypot(dx, dz) || 1;
+      this.checkpoints.push({ x: p.x, z: p.z, y: p.h, dir: { x: dx / l, z: dz / l } });
+    }
+  }
+
+  carveRoad() {
+    const vn = this.vn, H = this.heights, cell = this.cell, half = this.half, seg = this.seg;
+    const roadW = 5, R = 17;
+    const dist = this.roadDist = new Float32Array(vn * vn).fill(1e9);
+    const target = new Float32Array(vn * vn);
+    const r = this.route, N = r.length;
+    for (let k = 0; k < N; k++) {
+      const a = r[k], b = r[(k + 1) % N];
+      const i0 = Math.max(0, Math.floor((Math.min(a.x, b.x) - R + half) / cell));
+      const i1 = Math.min(seg, Math.ceil((Math.max(a.x, b.x) + R + half) / cell));
+      const j0 = Math.max(0, Math.floor((Math.min(a.z, b.z) - R + half) / cell));
+      const j1 = Math.min(seg, Math.ceil((Math.max(a.z, b.z) + R + half) / cell));
+      const abx = b.x - a.x, abz = b.z - a.z, L2 = abx * abx + abz * abz || 1;
+      for (let j = j0; j <= j1; j++) {
+        const pz = -half + j * cell;
+        for (let i = i0; i <= i1; i++) {
+          const px = -half + i * cell;
+          let t = ((px - a.x) * abx + (pz - a.z) * abz) / L2;
+          t = t < 0 ? 0 : t > 1 ? 1 : t;
+          const dx = px - (a.x + abx * t), dz = pz - (a.z + abz * t);
+          const d = Math.sqrt(dx * dx + dz * dz), idx = j * vn + i;
+          if (d < dist[idx]) { dist[idx] = d; target[idx] = a.h + (b.h - a.h) * t; }
+        }
+      }
+    }
+    for (let i = 0; i < H.length; i++) {
+      const d = dist[i];
+      if (d < R) H[i] = lerp(H[i], target[i], 1 - smoothstep(roadW, R, d));
+    }
+  }
+
+  roadDistance(x, z) {
+    const i = clamp(Math.round((x + this.half) / this.cell), 0, this.seg);
+    const j = clamp(Math.round((z + this.half) / this.cell), 0, this.seg);
+    return this.roadDist[j * this.vn + i];
+  }
+
+  buildMesh() {
+    const vn = this.vn, H = this.heights, cell = this.cell, half = this.half, map = this.map, n = this.noise;
+    const count = vn * vn;
+    const pos = new Float32Array(count * 3), nor = new Float32Array(count * 3), col = new Float32Array(count * 3), uv = new Float32Array(count * 2);
+    const P = {};
+    for (const k in map.palette) P[k] = new THREE.Color(map.palette[k]);
+    const c = new THREE.Color();
+    const wl = this.waterLevel;
+    const hAt = (i, j) => H[clamp(j, 0, this.seg) * vn + clamp(i, 0, this.seg)];
+    this.colors = col;
+    for (let j = 0; j < vn; j++) {
+      for (let i = 0; i < vn; i++) {
+        const k = j * vn + i, x = -half + i * cell, z = -half + j * cell, h = H[k];
+        pos[k * 3] = x; pos[k * 3 + 1] = h; pos[k * 3 + 2] = z;
+        let nx = hAt(i - 1, j) - hAt(i + 1, j), ny = 2 * cell, nz = hAt(i, j - 1) - hAt(i, j + 1);
+        const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
+        nor[k * 3] = nx; nor[k * 3 + 1] = ny; nor[k * 3 + 2] = nz;
+        uv[k * 2] = x / 7; uv[k * 2 + 1] = z / 7;
+        const slope = 1 - ny;
+        map.color(c, h, slope, x, z, n, P, wl);
+        // road surface
+        const rd = this.roadDist[k];
+        if (rd < 8) {
+          const w = 1 - smoothstep(3.2, 7.5, rd);
+          const rv = n.noise2(x * 0.15, z * 0.15) * 0.08;
+          c.lerp(P.road, w * (0.82 + rv));
+        }
+        // cheap ambient occlusion from local concavity
+        const avg = (hAt(i - 3, j) + hAt(i + 3, j) + hAt(i, j - 3) + hAt(i, j + 3)) * 0.25;
+        const ao = clamp(1 + (h - avg) * 0.05, 0.72, 1.12);
+        c.multiplyScalar(ao);
+        col[k * 3] = c.r; col[k * 3 + 1] = c.g; col[k * 3 + 2] = c.b;
+      }
+    }
+    const idx = new Uint32Array(this.seg * this.seg * 6);
+    let o = 0;
+    for (let j = 0; j < this.seg; j++) {
+      for (let i = 0; i < this.seg; i++) {
+        const a = j * vn + i, b = a + 1, cc = a + vn, d = cc + 1;
+        idx[o++] = a; idx[o++] = cc; idx[o++] = b;
+        idx[o++] = b; idx[o++] = cc; idx[o++] = d;
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setIndex(new THREE.BufferAttribute(idx, 1));
+    geo.computeBoundingSphere();
+    const tex = getDetailTextures();
+    const mat = new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.96, metalness: 0,
+      map: tex.detail, normalMap: tex.normal, normalScale: new THREE.Vector2(0.9, 0.9),
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.receiveShadow = true;
+    this.mesh = mesh;
+    this.add(mesh);
+  }
+
+  buildWater() {
+    if (this.waterLevel === null) return;
+    const tex = getDetailTextures();
+    const geo = new THREE.PlaneGeometry(this.size, this.size, 1, 1).rotateX(-Math.PI / 2);
+    const mat = new THREE.MeshStandardMaterial({
+      color: this.map.water.color, roughness: 0.06, metalness: 0.15, transparent: true, opacity: 0.86,
+      normalMap: tex.waterNormal, normalScale: new THREE.Vector2(0.25, 0.25),
+    });
+    const m = new THREE.Mesh(geo, mat);
+    m.position.y = this.waterLevel;
+    m.receiveShadow = true;
+    this.water = m;
+    this.add(m);
+  }
+
+  add(obj) { this.scene.add(obj); this.meshes.push(obj); }
+
+  addObstacle(o) {
+    const key = Math.floor(o.x / 16) * 4096 + Math.floor(o.z / 16);
+    let arr = this.obstacles.get(key);
+    if (!arr) { arr = []; this.obstacles.set(key, arr); }
+    arr.push(o);
+  }
+
+  forEachObstacle(x, z, cb) {
+    const cx = Math.floor(x / 16), cz = Math.floor(z / 16);
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+      const arr = this.obstacles.get((cx + a) * 4096 + cz + b);
+      if (arr) for (const o of arr) cb(o);
+    }
+  }
+
+  scatterProps() {
+    const rnd = this.rand, n = this.noise, wl = this.waterLevel;
+    const nrm = new THREE.Vector3();
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
+    const e = new THREE.Euler(), col = new THREE.Color();
+    const qmul = this.quality === 'low' ? 0.55 : 1;
+    for (const spec of this.map.props) {
+      const proto = PropLib.build(spec);
+      const count = Math.round(spec.count * qmul);
+      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0 });
+      const mesh = new THREE.InstancedMesh(proto.geom, mat, count);
+      mesh.castShadow = spec.kind !== 'shrub';
+      mesh.receiveShadow = true;
+      let placed = 0, tries = 0;
+      const lim = this.half - 40;
+      while (placed < count && tries < count * 10) {
+        tries++;
+        const x = (rnd() * 2 - 1) * lim, z = (rnd() * 2 - 1) * lim;
+        if (this.roadDistance(x, z) < (spec.avoidRoad || 0)) continue;
+        if (spec.cluster !== undefined && n.fbm(x * 0.007 + 100, z * 0.007 - 50, 2) < spec.cluster) continue;
+        const h = this.getHeight(x, z);
+        if (wl !== null && h < wl + 0.8) continue;
+        this.getNormal(x, z, nrm);
+        if (1 - nrm.y > (spec.maxSlope ?? 0.4)) continue;
+        const sc = lerp(spec.scale[0], spec.scale[1], Math.pow(rnd(), 1.6));
+        const tilt = spec.kind === 'rock' ? 0.4 : 0.08;
+        e.set((rnd() - 0.5) * tilt, rnd() * Math.PI * 2, (rnd() - 0.5) * tilt);
+        q.setFromEuler(e);
+        p.set(x, h - (spec.kind === 'rock' ? 0.15 * sc : 0.05), z);
+        s.set(sc, sc * (spec.kind === 'rock' ? 0.8 + rnd() * 0.5 : 0.9 + rnd() * 0.2), sc);
+        m4.compose(p, q, s);
+        mesh.setMatrixAt(placed, m4);
+        const v = 0.85 + rnd() * 0.3;
+        mesh.setColorAt(placed, col.setRGB(v, v, v));
+        placed++;
+        if (spec.collide && proto.r > 0) {
+          const r = proto.rockScale ? proto.r * sc * 0.95 : proto.r * Math.max(1, sc * 0.9);
+          if (!proto.rockScale || sc > 0.9) this.addObstacle({ x, z, r, top: h + proto.top * s.y, base: h });
+        }
+      }
+      mesh.count = placed;
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      this.add(mesh);
+    }
+  }
+
+  buildMinimap() {
+    const S = 256, c = document.createElement('canvas');
+    c.width = c.height = S;
+    const ctx = c.getContext('2d'), img = ctx.createImageData(S, S);
+    const nrm = new THREE.Vector3(), L = new THREE.Vector3(-0.5, 0.8, -0.4).normalize();
+    const wl = this.waterLevel, wc = this.map.water ? new THREE.Color(this.map.water.color) : null;
+    const toS = v => Math.round(Math.pow(clamp(v, 0, 1), 1 / 2.2) * 255);
+    for (let py = 0; py < S; py++) {
+      for (let px = 0; px < S; px++) {
+        const x = -this.half + (px + 0.5) * (this.size / S), z = -this.half + (py + 0.5) * (this.size / S);
+        const i = clamp(Math.round((x + this.half) / this.cell), 0, this.seg);
+        const j = clamp(Math.round((z + this.half) / this.cell), 0, this.seg);
+        const k = j * this.vn + i;
+        let r = this.colors[k * 3], g = this.colors[k * 3 + 1], b = this.colors[k * 3 + 2];
+        this.getNormal(x, z, nrm);
+        const sh = 0.55 + Math.max(0, nrm.dot(L)) * 0.7;
+        r *= sh; g *= sh; b *= sh;
+        if (wl !== null && this.heights[k] < wl) { r = wc.r * 1.4; g = wc.g * 1.4; b = wc.b * 1.6; }
+        const o = (py * S + px) * 4;
+        img.data[o] = toS(r * 1.3); img.data[o + 1] = toS(g * 1.3); img.data[o + 2] = toS(b * 1.3); img.data[o + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    // route line
+    ctx.strokeStyle = 'rgba(255,220,150,0.55)'; ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    this.route.forEach((p, i) => {
+      const x = (p.x + this.half) / this.size * S, y = (p.z + this.half) / this.size * S;
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.closePath(); ctx.stroke();
+    return c;
+  }
+
+  update(time) {
+    if (this.water) {
+      const t = this.water.material.normalMap;
+      t.offset.set(time * 0.004, time * 0.0025);
+    }
+  }
+
+  dispose() {
+    for (const m of this.meshes) {
+      this.scene.remove(m);
+      m.geometry.dispose();
+      m.material.dispose();
+      if (m.dispose) m.dispose();
+    }
+    this.meshes = [];
+  }
+}

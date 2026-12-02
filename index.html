@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dirt Frontier</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Russo+One&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="loading" class="screen">
+  <div class="load-box">
+    <div class="spinner"></div>
+    <div id="loadingText">Loading…</div>
+  </div>
+</div>
+
+<!-- ============ MAIN MENU ============ -->
+<div id="menu" class="hidden">
+  <header class="brand">
+    <h1>DIRT<b>FRONTIER</b></h1>
+    <span>Off-road physics playground</span>
+  </header>
+
+  <section class="panel vehicle-panel">
+    <div class="panel-label">Vehicle</div>
+    <div class="veh-nav">
+      <button id="vehPrev" class="arrow" aria-label="Previous vehicle">&#9664;</button>
+      <div class="veh-name"><h2 id="vehName"></h2><span id="vehClass"></span></div>
+      <button id="vehNext" class="arrow" aria-label="Next vehicle">&#9654;</button>
+    </div>
+    <p id="vehDesc" class="desc"></p>
+    <div id="vehStats" class="stats"></div>
+    <div class="panel-label sm">Paint</div>
+    <div id="paints" class="paints"></div>
+  </section>
+
+  <section class="panel map-panel">
+    <div class="panel-label">Terrain</div>
+    <div id="mapList" class="map-list"></div>
+    <div class="panel-label">Mode</div>
+    <div class="seg" id="modeSeg">
+      <button data-mode="free" class="on">Free Roam</button>
+      <button data-mode="race">Checkpoint Rush</button>
+    </div>
+    <div class="panel-label sm">Graphics</div>
+    <div class="seg" id="qualSeg">
+      <button data-q="high" class="on">Quality</button>
+      <button data-q="low">Performance</button>
+    </div>
+  </section>
+
+  <button id="btnDrive" class="drive-btn">DRIVE &#9656;</button>
+  <div class="menu-hint">Drag to look around · Enter to drive</div>
+</div>
+
+<!-- ============ HUD ============ -->
+<div id="hud" class="hidden">
+  <div id="modeBox" class="hud-box">
+    <div id="modeTitle"></div>
+    <div id="modeMain"></div>
+    <div id="modeSub"></div>
+  </div>
+  <canvas id="minimap" width="180" height="180"></canvas>
+  <div id="gaugeWrap">
+    <canvas id="gauge" width="230" height="230"></canvas>
+    <div id="nitroBar"><div id="nitroFill"></div><span>NITRO</span></div>
+  </div>
+  <div id="popups"></div>
+  <div id="bigText"></div>
+  <div id="hint"></div>
+  <div id="help" class="hud-box">
+    <div class="help-title">CONTROLS <small>(H to hide)</small></div>
+    <div><kbd>W</kbd><kbd>S</kbd> / <kbd>&uarr;</kbd><kbd>&darr;</kbd> throttle · brake · reverse</div>
+    <div><kbd>A</kbd><kbd>D</kbd> / <kbd>&larr;</kbd><kbd>&rarr;</kbd> steer</div>
+    <div><kbd>Space</kbd> handbrake · <kbd>Shift</kbd> nitro</div>
+    <div>In the air: <kbd>W</kbd><kbd>S</kbd> flip · <kbd>A</kbd><kbd>D</kbd> spin · <kbd>Q</kbd><kbd>E</kbd> roll</div>
+    <div><kbd>R</kbd> flip upright · <kbd>T</kbd> back to checkpoint</div>
+    <div><kbd>C</kbd> camera · <kbd>M</kbd> mute · <kbd>Esc</kbd> pause</div>
+  </div>
+</div>
+
+<!-- ============ PAUSE / FINISH ============ -->
+<div id="pause" class="screen hidden">
+  <div class="modal">
+    <h2>PAUSED</h2>
+    <button data-act="resume" class="primary">Resume</button>
+    <button data-act="restart">Restart</button>
+    <button data-act="menu">Main Menu</button>
+    <label class="opt"><input type="checkbox" id="optSound" checked> Sound</label>
+  </div>
+</div>
+
+<div id="finish" class="screen hidden">
+  <div class="modal">
+    <h2>FINISH!</h2>
+    <div id="finishTime" class="big"></div>
+    <div id="finishBest" class="sub"></div>
+    <button data-act="restart" class="primary">Race Again</button>
+    <button data-act="menu">Main Menu</button>
+  </div>
+</div>
+
+<div id="error" class="screen hidden"><div class="modal"><h2>Oops</h2><p id="errorText"></p></div></div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.158.0/build/three.min.js"></script>
+<script>
+  if (!window.THREE) document.write('<script src="https://unpkg.com/three@0.158.0/build/three.min.js"><\/script>');
+</script>
+<script src="js/noise.js"></script>
+<script src="js/maps.js"></script>
+<script src="js/effects.js"></script>
+<script src="js/terrain.js"></script>
+<script src="js/vehicles.js"></script>
+<script src="js/physics.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>
