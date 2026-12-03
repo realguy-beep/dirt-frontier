@@ -21,11 +21,13 @@ If it runs slowly: pick **Performance** (or **Low-end PC** for older laptops / I
 | T | Back to checkpoint |
 | C | Change camera (chase / far / hood / cinematic) |
 | M | Mute · Esc: pause · H: hide help · F: FPS counter |
+| Z (hold) | Let air out of the tyres (for mud, sand, snow bogs) |
+| V (hold) | Pump the tyres back up |
 | B | Change radio station |
 | N | Next song |
 | X | Drop the current delivery job (Expedition) |
 
-Gamepads work too: RT throttle, LT brake, left stick steer, A handbrake, X nitro.
+Gamepads work too: RT throttle, LT brake, left stick steer, A handbrake, X nitro, D-pad down/up tyre pressure.
 
 ## Content
 - **5 vehicles:** Trailhawk 4x4, Goliath monster truck (4-wheel steering), Sandviper dune buggy (RWD), Rally Raider (AWD), Ironhide 6x6. Each has its own handling and six paint colours.
@@ -34,8 +36,9 @@ Gamepads work too: RT throttle, LT brake, left stick steer, A handbrake, X nitro
   - **Free Roam:** stunt scoring (air time, flips, rolls, spins).
   - **Checkpoint Rush:** a timed lap through 10 gates. Best times are saved per map and vehicle.
   - **Expedition:** open-world deliveries. Stop inside a teal outpost ring to take a job, then haul the cargo to another outpost. Fragile cargo loses value when you crash or land hard, and arriving fast earns a bonus. Find the purple viewpoints on hilltops for extra credits.
+- **Bogs and tyre pressure:** every map has bog patches (mud, soft sand, deep snow, clay or ash) on the trail and off-road. At normal pressure (32 psi) you sink and get stuck; hold Z to air down to about 11 psi for more grip and less sinking, then hold V to pump back up, because soft tyres handle badly and drag on hard ground.
 - **Garage:** credits from deliveries, viewpoints, races and stunts buy Engine, Tyres and Nitro upgrades (3 levels each).
-- **Radio:** Maestro FM (classical: Beethoven, Grieg, Pachelbel, Petzold, Mozart), Bassline 101 (bass / EDM), Trailside Lo-Fi, and **My Music**, which plays songs you pick from your own PC (they stay on your PC and need re-adding after a page reload). All built-in music is synthesised in the browser.
+- **Radio:** Maestro FM (classical: Beethoven, Grieg, Pachelbel, Petzold, Mozart), Highway Dhaba FM (original desi truck-route music: dhol bhangra, tumbi, harmonium, bansuri, tabla), Bassline 101 (bass / EDM), Trailside Lo-Fi, and **My Music**, which plays songs or whole folders you pick from your own PC. My Music songs are saved in the browser, so they're still there next time (shuffle and remove buttons included). All built-in music is synthesised in the browser.
 
 ## Files
 - `js/physics.js`: vehicle physics (raycast suspension, tyre friction circle, anti-roll bars, hull collisions, water, air control)

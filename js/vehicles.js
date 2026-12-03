@@ -283,7 +283,7 @@ const VEHICLES = [
     mass: 850, dims: { w: 1.5, h: 1.4, l: 3.7 }, inertiaMul: 1.6,
     hull: { x: 0.6, y0: -0.2, y1: 1.22, z0: -1.65, z1: 2.05 },
     engine: { power: 150000, force: 9800, top: 47, reverseTop: 10, nitro: 1.7 },
-    brake: 850 * 10, grip: 1.0, rearGrip: 0.86, steer: 0.62, steerFalloff: 22, tireRoll: 0.4, air: 6,
+    brake: 850 * 10, grip: 1.0, rearGrip: 0.86, mudFloat: 2.2, steer: 0.62, steerFalloff: 22, tireRoll: 0.4, air: 6,
     susp: { rest: 0.42, freq: 1.5, zeta: 0.4, antiRoll: 0.4 },
     wheels: [
       { x: 0.86, y: 0.0, z: 1.32, r: 0.36, w: 0.26, steer: 1, drive: false },

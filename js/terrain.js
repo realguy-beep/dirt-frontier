@@ -148,6 +148,7 @@ class Terrain {
     this.generateHeights();
     this.generateRoute();
     this.carveRoad();
+    this.placeMud();
     this.buildMesh();
     this.buildWater();
     this.scatterProps();
@@ -295,6 +296,48 @@ class Terrain {
     }
   }
 
+  // Bog patches: a few across the trail plus noise-driven ones off-road. mud[] is 0..1 per vertex.
+  placeMud() {
+    const vn = this.vn, H = this.heights, cell = this.cell, half = this.half, n = this.noise, wl = this.waterLevel;
+    const mud = this.mud = new Float32Array(vn * vn);
+    const R = this.route, N = R.length, cps = this.checkpoints;
+    // trail patches between the gates (not at the start)
+    const spots = [0.15, 0.38, 0.62, 0.86].map((f, i) => {
+      const p = R[Math.floor(f * N) % N];
+      return { x: p.x, z: p.z, r: 11 + ((this.map.seed * 7 + i * 13) % 6), depth: 0.85 };
+    });
+    this.mudSpots = spots;
+    const hAt = (i, j) => H[clamp(j, 0, this.seg) * vn + clamp(i, 0, this.seg)];
+    for (let j = 0; j < vn; j++) {
+      for (let i = 0; i < vn; i++) {
+        const k = j * vn + i, x = -half + i * cell, z = -half + j * cell;
+        // off-road bogs on flat-ish ground
+        let m = smoothstep(0.34, 0.55, n.fbm(x * 0.011 + 71, z * 0.011 - 33, 2));
+        if (m > 0) {
+          const sx = hAt(i - 1, j) - hAt(i + 1, j), sz = hAt(i, j - 1) - hAt(i, j + 1);
+          m *= 1 - smoothstep(0.3, 0.6, Math.hypot(sx, sz) / (2 * cell));
+          if (wl !== null && H[k] < wl + 0.3) m = 0;
+          m *= smoothstep(4, 14, this.roadDist[k]);
+        }
+        for (const sp of spots) {
+          const d = Math.hypot(x - sp.x, z - sp.z);
+          if (d < sp.r) m = Math.max(m, sp.depth * (1 - smoothstep(sp.r * 0.55, sp.r, d)));
+        }
+        // keep gates, outposts and the start clear
+        for (const c of cps) { const d2 = (x - c.x) ** 2 + (z - c.z) ** 2; if (d2 < 900) { m *= smoothstep(18, 30, Math.sqrt(d2)); } }
+        if (m > 0.01) { mud[k] = m; H[k] -= m * 0.22; }
+      }
+    }
+  }
+
+  mudAt(x, z) {
+    const fx = (x + this.half) / this.cell, fz = (z + this.half) / this.cell;
+    const i = clamp(Math.floor(fx), 0, this.seg - 1), j = clamp(Math.floor(fz), 0, this.seg - 1);
+    const tx = clamp(fx - i, 0, 1), tz = clamp(fz - j, 0, 1), vn = this.vn, M = this.mud;
+    const a = M[j * vn + i], b = M[j * vn + i + 1], c = M[(j + 1) * vn + i], d = M[(j + 1) * vn + i + 1];
+    return (a * (1 - tx) + b * tx) * (1 - tz) + (c * (1 - tx) + d * tx) * tz;
+  }
+
   roadDistance(x, z) {
     const i = clamp(Math.round((x + this.half) / this.cell), 0, this.seg);
     const j = clamp(Math.round((z + this.half) / this.cell), 0, this.seg);
@@ -307,7 +350,7 @@ class Terrain {
     const pos = new Float32Array(count * 3), nor = new Float32Array(count * 3), col = new Float32Array(count * 3), uv = new Float32Array(count * 2);
     const P = {};
     for (const k in map.palette) P[k] = new THREE.Color(map.palette[k]);
-    const c = new THREE.Color();
+    const c = new THREE.Color(), mudC = new THREE.Color();
     const wl = this.waterLevel;
     const hAt = (i, j) => H[clamp(j, 0, this.seg) * vn + clamp(i, 0, this.seg)];
     this.colors = col;
@@ -327,6 +370,13 @@ class Terrain {
           const w = 1 - smoothstep(3.2, 7.5, rd);
           const rv = n.noise2(x * 0.15, z * 0.15) * 0.08;
           c.lerp(P.road, w * (0.82 + rv));
+        }
+        // bog patches: dark, wet-looking mud (or slush / soft sand / ash per biome)
+        const md = this.mud[k];
+        if (md > 0.01) {
+          mudC.set(map.mud.color);
+          const rv = n.noise2(x * 0.3, z * 0.3) * 0.12;
+          c.lerp(mudC, smoothstep(0, 0.3, md) * 0.92).multiplyScalar(1 + rv);
         }
         // cheap ambient occlusion from local concavity
         const avg = (hAt(i - 3, j) + hAt(i + 3, j) + hAt(i, j - 3) + hAt(i, j + 3)) * 0.25;

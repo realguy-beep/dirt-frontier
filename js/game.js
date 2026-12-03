@@ -436,6 +436,7 @@
     particles.clear();
     tracks.clear();
     stunt.score = 0;
+    vehicle.pressure = 1; mudState.warned = false; mudState.stuck = 0;
     drownTimer = 0;
     race.next = 1; race.time = 0; race.lastCp = 0;
     camState.init = false;
@@ -634,53 +635,71 @@
   // ---------- radio UI ----------
   radio.volume = store.get('radioVol', 0.6);
   let npTimer = null;
+  const esc = t => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;');
   function refreshRadio() {
-    const st = radio.station, tr = radio.track;
+    const st = radio.station, tr = radio.track, mine = st.id === 'mine';
     $('rStation').textContent = st.name;
     $('rGenre').textContent = st.genre;
-    $('rTitle').textContent = st.id === 'off' ? 'Press B or the arrows to tune in' : tr ? tr.title : (st.id === 'mine' ? 'No songs added yet' : '—');
+    $('rTitle').textContent = st.id === 'off' ? 'Press B or the arrows to tune in' : tr ? tr.title : (mine ? 'No songs added yet' : '—');
     $('rArtist').textContent = tr ? tr.artist : '';
-    $('rAdd').classList.toggle('hidden', st.id !== 'mine');
+    $('rAddBox').classList.toggle('hidden', !mine);
+    $('rSaveNote').textContent = radio.dbBroken ? 'This browser won\'t let the game save songs, so add them again next time.'
+      : 'Songs you add are saved in this browser for next time.';
+    $('rShuffle').classList.toggle('on', !!radio.shuffle);
     $('rVol').value = radio.volume;
     const list = $('rTracks');
     list.innerHTML = '';
     st.tracks.forEach((t, i) => {
       const b = document.createElement('button');
       b.className = i === radio.trackIdx ? 'on' : '';
-      b.innerHTML = `<b>${t.title.replace(/</g, '&lt;')}</b><small>${t.artist.replace(/</g, '&lt;')}</small>`;
+      b.innerHTML = `<b>${esc(t.title)}</b><small>${esc(t.artist)}</small>`;
       b.onclick = () => { audio.init(); radio.playTrack(i); };
+      if (mine) {
+        const x = document.createElement('span');
+        x.className = 'rm'; x.textContent = '✕'; x.title = 'Remove this song';
+        x.onclick = ev => { ev.stopPropagation(); radio.removeTrack(i); };
+        b.appendChild(x);
+      }
       list.appendChild(b);
     });
     // in-game "now playing" toast
     if (state.phase !== 'menu' && st.id !== 'off' && tr) {
-      $('nowPlaying').innerHTML = `&#9835; <b>${tr.title.replace(/</g, '&lt;')}</b> · ${st.name}`;
+      $('nowPlaying').innerHTML = `&#9835; <b>${esc(tr.title)}</b> · ${esc(st.name)}`;
       $('nowPlaying').classList.add('show');
       clearTimeout(npTimer);
       npTimer = setTimeout(() => $('nowPlaying').classList.remove('show'), 4000);
     }
-    store.set('radioSt', radio.stationIdx === 4 ? 0 : radio.stationIdx);
+    store.set('radioSt', st.id);
   }
   radio.onChange = refreshRadio;
+  radio.shuffle = store.get('radioShuffle', false);
   const tune = f => () => { audio.init(); f(); };
   $('rPrevSt').onclick = tune(() => radio.nextStation(-1));
   $('rNextSt').onclick = tune(() => radio.nextStation(1));
   $('rPrev').onclick = tune(() => radio.nextTrack(-1));
   $('rNext').onclick = tune(() => radio.nextTrack(1));
+  $('rShuffle').onclick = () => { radio.shuffle = !radio.shuffle; store.set('radioShuffle', radio.shuffle); refreshRadio(); };
   $('rList').onclick = () => $('rTracks').classList.toggle('hidden');
   $('rVol').oninput = e => { radio.setVolume(parseFloat(e.target.value)); store.set('radioVol', radio.volume); };
-  $('rFiles').onchange = e => {
+  const addSongs = e => {
     audio.init();
     const before = radio.myTracks.length;
-    radio.addFiles(e.target.files);
+    const done = radio.addFiles(e.target.files);
     e.target.value = '';
-    if (radio.myTracks.length > before) radio.playTrack(before); else refreshRadio();
+    // the first new song is already in the list; start it right away, then refresh once all are saved
+    if (radio.myTracks.length > before) radio.playTrack(before);
+    $('rTracks').classList.remove('hidden');
+    done.then(refreshRadio);
   };
+  $('rFiles').onchange = addSongs;
+  $('rFolder').onchange = addSongs;
+  const savedLoaded = radio.loadSaved();
   // resume the last station on the first click / key press (browsers need a gesture before audio)
-  const savedSt = store.get('radioSt', 0);
+  const savedSt = store.get('radioSt', 'off');
   const firstGesture = () => {
     window.removeEventListener('pointerdown', firstGesture); window.removeEventListener('keydown', firstGesture);
     audio.init(); audio.setMuted(state.muted);
-    if (savedSt && radio.stationIdx === 0) radio.setStation(savedSt);
+    if (typeof savedSt === 'string' && savedSt !== 'off') savedLoaded.then(() => { if (radio.stationIdx === 0) radio.setStationById(savedSt); });
   };
   window.addEventListener('pointerdown', firstGesture); window.addEventListener('keydown', firstGesture);
   refreshRadio();
@@ -767,6 +786,7 @@
     let steer = ((keys.KeyD || keys.ArrowRight) ? 1 : 0) - ((keys.KeyA || keys.ArrowLeft) ? 1 : 0);
     let hb = !!keys.Space, nitro = !!(keys.ShiftLeft || keys.ShiftRight);
     let roll = (keys.KeyE ? 1 : 0) - (keys.KeyQ ? 1 : 0);
+    let padUp = false, padDown = false;
     input.padPitch = 0;
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     for (const p of pads) {
@@ -779,12 +799,15 @@
       if (p.buttons[2] && p.buttons[2].pressed) nitro = true;
       if (p.buttons[4] && p.buttons[4].pressed) roll = -1;
       if (p.buttons[5] && p.buttons[5].pressed) roll = 1;
+      if (p.buttons[12] && p.buttons[12].pressed) padUp = true;
+      if (p.buttons[13] && p.buttons[13].pressed) padDown = true;
       const ay = p.axes[1] || 0;
       input.padPitch = Math.abs(ay) > 0.2 ? ay : 0;
       break;
     }
     input.throttle = up; input.brake = down; input.steer = steer;
     input.handbrake = hb; input.nitro = nitro; input.roll = roll;
+    input.deflate = !!keys.KeyZ || padDown; input.inflate = !!keys.KeyV || padUp;
     input.pitch = input.padPitch ? input.padPitch : up - down;
     input.yaw = steer;
     input.locked = state.phase !== 'playing';
@@ -888,14 +911,30 @@
 
   // ---------- per-frame gameplay ----------
   const _e1 = new THREE.Vector3(), _e2 = new THREE.Vector3();
+  const mudCol = new THREE.Color();
   const dustCol = new THREE.Color(), sprayCol = new THREE.Color(0xdaeef8), exhaustCol = new THREE.Color(0x8a8a8a), nitroCol = new THREE.Color(0xff8a2a);
 
   function emitEffects(dt) {
     const v = vehicle, map = MAPS[state.mapIdx];
     dustCol.set(map.dust);
     const amt = map.dustAmount;
+    mudCol.set(map.mud.color).multiplyScalar(1.3);
+    _e2.set(0, 0, 1).applyQuaternion(v.quat);
     for (const w of v.wheels) {
       if (!w.contact) { tracks.break(w.i); continue; }
+      // mud / slush / sand flung backwards off spinning tyres
+      if (w.mud > 0.15) {
+        const spinning = Math.abs(w.spinVel * w.r - w.vLong) + Math.abs(w.vLong) * 0.3;
+        let m = Math.min(4, spinning * 0.35) * w.mud * dt * 60;
+        const dir = -Math.sign(w.spinVel || 1);
+        while (m > 0) {
+          if (m < 1 && Math.random() > m) break;
+          m -= 1;
+          particles.emit(w.point.x, w.point.y + 0.25, w.point.z,
+            _e2.x * dir * (2 + Math.random() * 4) + (Math.random() - 0.5) * 2, 2 + Math.random() * 3.5, _e2.z * dir * (2 + Math.random() * 4) + (Math.random() - 0.5) * 2,
+            mudCol, 0.25 + Math.random() * 0.35, 0.9 + Math.random() * 0.5, 0.95, 0.4, 9);
+        }
+      }
       const speed = Math.abs(w.vLong);
       const slide = Math.min(1, w.slipLat * 0.12 + w.slip * 1.2);
       // tyre tracks
@@ -1009,8 +1048,17 @@
     arrow.scale.set(s, s, s);
   }
 
+  const mudState = { stuck: 0, warned: false };
   function updateHints(dt) {
     const v = vehicle;
+    // stuck = in a bog, on the throttle, barely moving, tyres still hard
+    if (state.phase === 'playing' && v.mud > 0.25 && Math.abs(v.throttle) > 0.5 && Math.abs(v.speedFwd) < 1.5 && v.pressure > 0.6) mudState.stuck += dt;
+    else if (Math.abs(v.speedFwd) > 3 || v.mud < 0.1 || v.pressure <= 0.6) mudState.stuck = 0;
+    else mudState.stuck = Math.max(0, mudState.stuck - dt);
+    if (state.phase === 'playing' && v.mud > 0.3 && !mudState.warned) {
+      mudState.warned = true;
+      popup(MAPS[state.mapIdx].mud.name.toUpperCase() + '!', 'air down your tyres (hold Z) to get through');
+    }
     _e1.set(0, 1, 0).applyQuaternion(v.quat);
     if (state.phase === 'playing' && _e1.y < 0.3 && v.speed < 3) upsideTimer += dt; else upsideTimer = 0;
     if (state.phase === 'playing' && v.inWater > 1.1) drownTimer += dt; else drownTimer = 0;
@@ -1024,6 +1072,8 @@
     const lavaMap = MAPS[state.mapIdx].water && MAPS[state.mapIdx].water.lava;
     if (upsideTimer > 1.2) hint('Stuck? Press R to flip upright');
     else if (drownTimer > 0) hint(lavaMap ? 'LAVA! Get out!' : 'Too deep! Engine flooding…');
+    else if (mudState.stuck > 1.2) hint('Stuck in ' + MAPS[state.mapIdx].mud.name + '! Hold Z to let air out of the tyres');
+    else if (vehicle.pressure < 0.75 && vehicle.mud < 0.05 && Math.abs(vehicle.speedFwd) > 14) hint('Soft tyres on hard ground: hold V to pump them back up');
     else if (state.mode === 'exp' && state.phase === 'playing') hint(expedition.hint(vehicle.pos));
     else hint('');
     if (helpTimer > 0) {
@@ -1090,6 +1140,10 @@
       drawMinimap();
       $('nitroFill').style.width = (vehicle.nitro * 100).toFixed(1) + '%';
       $('nitroFill').classList.toggle('on', vehicle.nitroActive);
+      const pf = (vehicle.pressure - PRESSURE_MIN) / (1 - PRESSURE_MIN);
+      $('tyreFill').style.width = (pf * 100).toFixed(1) + '%';
+      $('tyreText').textContent = 'TYRES ' + Math.round(11 + 21 * pf) + ' PSI';
+      $('tyreBar').classList.toggle('low', pf < 0.5);
       if (hudTimer <= 0) { hudTimer = 0.05; updateModeBox(); }
     }
 

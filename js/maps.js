@@ -255,6 +255,14 @@ MAPS.push(
   },
 );
 
+// what the bog patches are made of on each biome
+const MUD_TYPES = {
+  pine: { name: 'mud', color: 0x2e2216 }, dunes: { name: 'soft sand', color: 0xc89a5a }, frost: { name: 'deep snow', color: 0xc4ceda },
+  canyon: { name: 'clay mud', color: 0x5a2a18 }, moon: { name: 'soft sand', color: 0x8a6a48 }, autumn: { name: 'mud', color: 0x2e1e10 },
+  ash: { name: 'ash bog', color: 0x141010 },
+};
+for (const m of MAPS) m.mud = MUD_TYPES[m.id] || MUD_TYPES.pine;
+
 // ---------- Random World: new terrain recipe, biome and sun every time ----------
 const RANDOM_MAP_STYLES = ['pine', 'dunes', 'frost', 'canyon', 'autumn', 'ash', 'moon'];
 

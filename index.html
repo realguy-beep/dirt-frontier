@@ -52,11 +52,18 @@
       <div class="radio-ctl">
         <button id="rPrev" aria-label="Previous song">&#9198;</button>
         <button id="rList">&#9776; Songs</button>
+        <button id="rShuffle" title="Shuffle">&#128256;</button>
         <button id="rNext" aria-label="Next song">&#9197;</button>
         <input type="range" id="rVol" min="0" max="1" step="0.05" aria-label="Radio volume">
       </div>
       <div id="rTracks" class="radio-tracks hidden"></div>
-      <label id="rAdd" class="radio-add hidden">+ Add songs from your PC<input type="file" id="rFiles" accept="audio/*" multiple hidden></label>
+      <div id="rAddBox" class="hidden">
+        <div class="radio-adds">
+          <label class="radio-add">+ Add songs<input type="file" id="rFiles" accept="audio/*" multiple hidden></label>
+          <label class="radio-add">+ Add a folder<input type="file" id="rFolder" webkitdirectory multiple hidden></label>
+        </div>
+        <small id="rSaveNote" class="radio-note"></small>
+      </div>
     </div>
   </div>
 
@@ -92,6 +99,7 @@
   <div id="gaugeWrap">
     <canvas id="gauge" width="230" height="230"></canvas>
     <div id="nitroBar"><div id="nitroFill"></div><span>NITRO</span></div>
+    <div id="tyreBar"><div id="tyreFill"></div><span id="tyreText">TYRES 32 PSI</span></div>
   </div>
   <div id="popups"></div>
   <div id="bigText"></div>
@@ -106,6 +114,7 @@
     <div>In the air: <kbd>W</kbd><kbd>S</kbd> flip · <kbd>A</kbd><kbd>D</kbd> spin · <kbd>Q</kbd><kbd>E</kbd> roll</div>
     <div><kbd>R</kbd> flip upright · <kbd>T</kbd> back to checkpoint</div>
     <div><kbd>C</kbd> camera · <kbd>M</kbd> mute · <kbd>Esc</kbd> pause</div>
+    <div><kbd>Z</kbd> let air out · <kbd>V</kbd> pump tyres up (for mud)</div>
     <div><kbd>B</kbd> radio station · <kbd>N</kbd> next song · <kbd>X</kbd> drop job</div>
   </div>
 </div>

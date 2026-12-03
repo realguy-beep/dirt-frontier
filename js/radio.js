@@ -187,6 +187,111 @@ function genChill(seed) {
   return { events: ev, length: BARS * 16 * s16, reverb: 0.35, gain: 1.6 };
 }
 
+// ---------- Highway Dhaba FM: original desi truck-route music (dhol, tumbi, harmonium, bansuri, tabla) ----------
+const RAAGS = {
+  kafi: [0, 2, 3, 5, 7, 9, 10], bhairav: [0, 1, 4, 5, 7, 8, 11], khamaj: [0, 2, 4, 5, 7, 9, 10], yaman: [0, 2, 4, 6, 7, 9, 11],
+};
+const raagNote = (sc, root, deg) => root + sc[((deg % 7) + 7) % 7] + 12 * Math.floor(deg / 7);
+
+// a 2-bar melodic phrase (8 notes) walking mostly stepwise through the scale
+function makePhrase(r, len = 8) {
+  const ph = []; let d = Math.floor(r() * 5);
+  for (let i = 0; i < len; i++) {
+    d += [-2, -1, -1, 0, 1, 1, 2, 3][Math.floor(r() * 8)];
+    d = clamp(d, -2, 9);
+    ph.push(d);
+  }
+  ph[len - 1] = r() < 0.5 ? 0 : 4; // land on Sa or Pa
+  return ph;
+}
+
+function genDhaba(seed, kind) {
+  const r = mulberry32(seed * 3571 + 11);
+  const pick = a => a[Math.floor(r() * a.length)];
+  const sc = RAAGS[pick(kind === 'bhangra' ? ['kafi', 'khamaj', 'kafi'] : ['bhairav', 'yaman', 'kafi', 'khamaj'])];
+  const root = 50 + Math.floor(r() * 6); // Sa around D3..G3
+  const ev = [];
+  if (kind === 'bhangra') {
+    const bpm = 96 + Math.floor(r() * 12), s16 = 60 / bpm / 4;
+    const add = (u, d, inst, f, v) => ev.push({ t: u * s16, d: d * s16, inst, f, v });
+    const dagga = pick([[0, 3, 6, 8, 11, 14], [0, 6, 8, 10, 14], [0, 3, 8, 11, 12]]);
+    const tilli = pick([[2, 5, 10, 13], [2, 4, 7, 10, 12, 15], [3, 6, 9, 12, 15]]);
+    const riff = [0, 0, 4, 0, 5, 4, 2, 0].map(x => x + (r() < 0.3 ? 1 : 0));
+    const A = makePhrase(r), B = makePhrase(r);
+    const sections = [].concat(Array(4).fill('intro'), Array(8).fill('groove'), Array(16).fill('song'), Array(4).fill('break'), Array(16).fill('song'), Array(4).fill('outro'));
+    sections.forEach((s, b) => {
+      const u0 = b * 16;
+      if (s === 'intro' || s === 'break') {
+        if (b % 4 === 0) { add(u0, 64, 'harmonium', midiFreq(root - 12), 0.07); add(u0, 64, 'harmonium', midiFreq(root - 5), 0.05); }
+        // free flute line over the drone
+        if (b % 2 === 0) A.forEach((d, i) => add(u0 + i * 4, 4, 'bansuri', midiFreq(raagNote(sc, root + 12, d)), 0.12));
+      }
+      const drums = s !== 'intro';
+      if (drums) {
+        for (const p of dagga) add(u0 + p, 1, 'dhol', 0, s === 'break' ? 0.4 : 0.75);
+        if (s !== 'break') for (const p of tilli) add(u0 + p, 1, 'tilli', 0, 0.35);
+        if (b % 8 === 7 && s !== 'break') for (let i = 8; i < 16; i++) add(u0 + i, 1, 'tilli', 0, 0.2 + i * 0.015); // fill
+      }
+      if (s === 'groove' || s === 'song' || s === 'outro') {
+        riff.forEach((d, i) => add(u0 + i * 2, 1, 'tumbi', midiFreq(raagNote(sc, root + 24, d)), 0.16));
+        add(u0, 3, 'sub', midiFreq(root - 12), 0.32); add(u0 + 8, 3, 'sub', midiFreq(root - 12 + (b % 2 ? 7 : 5)), 0.28);
+      }
+      if (s === 'song') {
+        const ph = (Math.floor(b / 2) % 4 === 2) ? B : A, half = b % 2;
+        for (let i = 0; i < 4; i++) add(u0 + i * 4, 3.6, 'shehnai', midiFreq(raagNote(sc, root + 12, ph[half * 4 + i])), 0.13);
+      }
+    });
+    return { events: ev, length: sections.length * 16 * s16, reverb: 0.25, gain: 1.0 };
+  }
+  // slow highway song: keherwa on tabla, harmonium chords, bansuri melody
+  const bpm = 70 + Math.floor(r() * 14), s8 = 60 / bpm / 2;
+  const add = (u, d, inst, f, v) => ev.push({ t: u * s8, d: d * s8, inst, f, v });
+  const theka = [['dha', 0.6], ['ge', 0.35], ['na', 0.35], ['ti', 0.3], ['na', 0.4], ['ka', 0.25], ['dhi', 0.5], ['na', 0.35]];
+  const degs = pick([[0, 3, 4, 0], [0, 5, 3, 4], [0, 4, 3, 0]]);
+  const A = makePhrase(r), B = makePhrase(r);
+  const BARS = 32;
+  for (let b = 0; b < BARS; b++) {
+    const u0 = b * 8, deg = degs[b % 4];
+    for (const k of [0, 2, 4]) add(u0, 8, 'harmonium', midiFreq(raagNote(sc, root, deg + k)), 0.045);
+    add(u0, 4, 'sub', midiFreq(raagNote(sc, root - 12, deg)), 0.3);
+    if (b >= 2 && b < BARS - 1) theka.forEach(([bol, v], i) => {
+      if (bol === 'dha' || bol === 'ge' || bol === 'dhi') add(u0 + i, 1, 'tablaGe', 0, v);
+      if (bol !== 'ge') add(u0 + i + (i % 2 ? 0.12 : 0), 1, 'tablaNa', midiFreq(root + 24 + (bol === 'ti' || bol === 'ka' ? 2 : 0)), v * 0.8);
+    });
+    if (b >= 6 && b < 26 && b % 4 < 3) {
+      const ph = b % 8 < 4 ? A : B;
+      for (let i = 0; i < 4; i++) if (r() < 0.8) add(u0 + i * 2, 2.2, 'bansuri', midiFreq(raagNote(sc, root + 12, ph[(b % 2) * 4 + i])), 0.14);
+    }
+  }
+  return { events: ev, length: BARS * 8 * s8, reverb: 0.45, gain: 0.9 };
+}
+
+const DHABA_SONGS = [
+  ['NH-44 Express', 'bhangra'], ['Dhaba Nights', 'slow'], ['Highway Raja', 'bhangra'], ['Raat Ka Safar', 'slow'],
+  ['Diesel Dhol', 'bhangra'], ['Ghat Ki Chadhai', 'slow'], ['Sadak Ki Rani', 'bhangra'], ['Chai Break', 'slow'],
+];
+const DHABA_ARTISTS = ['NH Dhol Party', 'Ustad Overload', 'Dhaba Junction Band', 'Lambi Sadak Ensemble'];
+const DHABA_TRACKS = DHABA_SONGS.map(([title, kind], i) => ({ title, artist: DHABA_ARTISTS[i % DHABA_ARTISTS.length], compile: () => genDhaba(i + 1, kind) }));
+
+// ---------- saved "My Music" songs (kept in the browser's IndexedDB) ----------
+const MusicDB = {
+  open() {
+    if (!this._p) this._p = new Promise((res, rej) => {
+      const q = indexedDB.open('dirtfrontier_music', 1);
+      q.onupgradeneeded = () => q.result.createObjectStore('songs', { keyPath: 'id', autoIncrement: true });
+      q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error);
+    });
+    return this._p;
+  },
+  async run(mode, fn) {
+    const db = await this.open();
+    return new Promise((res, rej) => { const q = fn(db.transaction('songs', mode).objectStore('songs')); q.onsuccess = () => res(q.result); q.onerror = () => rej(q.error); });
+  },
+  all() { return this.run('readonly', s => s.getAll()); },
+  add(rec) { return this.run('readwrite', s => s.add(rec)); },
+  remove(id) { return this.run('readwrite', s => s.delete(id)); },
+};
+
 const BASS_NAMES = ['Mud Pressure', 'Sub Rally', 'Gravel Drop', 'Night Haul', 'Diesel Heart', 'Ridge Runner', 'Torque Bomb', 'Low Range'];
 const BASS_ARTISTS = ['DJ Low Gear', 'Axle & Dust', 'Subframe', 'Diff Lock'];
 const CHILL_NAMES = ['Campfire Static', 'Slow Valley', 'Dusty Tape', 'Pine Rain', 'Sunset Idle', 'Tailgate Coffee'];
@@ -205,6 +310,7 @@ class Radio {
     this.stations = [
       { id: 'off', name: 'Radio Off', genre: '', tracks: [] },
       { id: 'classical', name: 'Maestro FM', genre: 'Classical', tracks: CLASSICAL_TRACKS },
+      { id: 'dhaba', name: 'Highway Dhaba FM', genre: 'Desi truck beats', tracks: DHABA_TRACKS },
       { id: 'bass', name: 'Bassline 101', genre: 'Bass · EDM', tracks: BASS_TRACKS },
       { id: 'chill', name: 'Trailside Lo-Fi', genre: 'Chill beats', tracks: CHILL_TRACKS },
       { id: 'mine', name: 'My Music', genre: 'Your own songs', tracks: this.myTracks },
@@ -242,19 +348,48 @@ class Radio {
   }
   nextStation(d = 1) { this.setStation(this.stationIdx + d); }
 
+  setStationById(id) { const i = this.stations.findIndex(s => s.id === id); if (i >= 0) this.setStation(i); }
+
   playTrack(i) { this.trackIdx = i; this.start(); }
   nextTrack(d = 1) {
     const n = this.station.tracks.length;
     if (!n) return;
-    this.trackIdx = (this.trackIdx + d + n) % n;
+    if (this.shuffle && n > 2 && d > 0) { let k; do k = Math.floor(Math.random() * n); while (k === this.trackIdx); this.trackIdx = k; }
+    else this.trackIdx = (this.trackIdx + d + n) % n;
     this.start();
   }
 
-  addFiles(files) {
-    for (const f of files) {
-      if (!f.type.startsWith('audio/') && !/\.(mp3|wav|ogg|m4a|aac|flac|opus|webm)$/i.test(f.name)) continue;
-      this.myTracks.push({ title: f.name.replace(/\.[^.]+$/, ''), artist: 'Your file', url: URL.createObjectURL(f), file: true });
+  // load songs saved in earlier sessions
+  async loadSaved() {
+    try {
+      const recs = await MusicDB.all();
+      for (const r of recs) this.myTracks.push({ title: r.name, artist: 'Your file', url: URL.createObjectURL(r.blob), file: true, dbId: r.id });
+    } catch (e) { this.dbBroken = true; }
+    if (this.onChange) this.onChange();
+  }
+
+  async addFiles(files) {
+    const list = [...files].filter(f => f.type.startsWith('audio/') || /\.(mp3|wav|ogg|m4a|aac|flac|opus|webm)$/i.test(f.name));
+    list.sort((a, b) => (a.webkitRelativePath || a.name).localeCompare(b.webkitRelativePath || b.name));
+    for (const f of list) {
+      const t = { title: f.name.replace(/\.[^.]+$/, ''), artist: 'Your file', url: URL.createObjectURL(f), file: true, dbId: null };
+      this.myTracks.push(t);
+      try { t.dbId = await MusicDB.add({ name: t.title, blob: f, added: Date.now() }); } catch (e) { this.dbBroken = true; }
     }
+    return list.length;
+  }
+
+  removeTrack(i) {
+    const t = this.myTracks[i];
+    if (!t) return;
+    const playing = this.station.id === 'mine' && this.trackIdx === i;
+    if (playing) this.stop();
+    URL.revokeObjectURL(t.url);
+    if (t.dbId != null) MusicDB.remove(t.dbId).catch(() => {});
+    this.myTracks.splice(i, 1);
+    if (this.station.id === 'mine' && this.trackIdx > i) this.trackIdx--;
+    if (playing && this.myTracks.length) { this.trackIdx = Math.min(i, this.myTracks.length - 1); this.start(); }
+    else if (this.onChange) this.onChange();
   }
 
   stop() {
@@ -384,6 +519,61 @@ class Radio {
         noise(filter('bandpass', 1600, 0.8)).start(t, Math.random());
         g.setValueAtTime(v, t); g.setTargetAtTime(0, t + 0.004, 0.07);
         end = t + 0.45; break;
+      }
+      case 'dhol': { // bass side of the dhol (dagga)
+        const o = osc('sine', 110, 1);
+        o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(62, t + 0.09);
+        osc('triangle', 180, 0.25).frequency.setValueAtTime(180, t);
+        noise(filter('lowpass', 600, 0.7)).start(t, Math.random());
+        g.setValueAtTime(v, t); g.setTargetAtTime(0, t + 0.01, 0.12);
+        end = t + 0.7; break;
+      }
+      case 'tilli': { // thin stick side: a sharp crack
+        noise(filter('highpass', 2500, 0.8)).start(t, Math.random());
+        osc('triangle', 820, 0.35);
+        g.setValueAtTime(v, t); g.setTargetAtTime(0, t + 0.002, 0.035);
+        end = t + 0.25; break;
+      }
+      case 'tablaNa': { // dayan: ringing, pitched
+        osc('sine', f, 1); osc('sine', f * 2.76, 0.25); osc('sine', f * 4.1, 0.08);
+        g.setValueAtTime(v, t); g.setTargetAtTime(0, t + 0.003, 0.09);
+        end = t + 0.6; break;
+      }
+      case 'tablaGe': { // bayan: deep with a pitch swoop
+        const o = osc('sine', 75, 1);
+        o.frequency.setValueAtTime(75, t); o.frequency.linearRampToValueAtTime(105, t + 0.08); o.frequency.setTargetAtTime(88, t + 0.08, 0.15);
+        g.setValueAtTime(v, t); g.setTargetAtTime(0, t + 0.01, 0.16);
+        end = t + 0.9; break;
+      }
+      case 'tumbi': { // twangy single-string pluck
+        const fl = filter('bandpass', f * 2.5, 1.2);
+        const o = osc('sawtooth', f * 1.03, 1, 0, fl);
+        o.frequency.setValueAtTime(f * 1.03, t); o.frequency.setTargetAtTime(f, t, 0.015);
+        osc('square', f * 2, 0.2, 0, fl);
+        g.setValueAtTime(0, t); g.linearRampToValueAtTime(v, t + 0.003); g.setTargetAtTime(0, t + 0.004, 0.08);
+        end = t + 0.6; break;
+      }
+      case 'harmonium': {
+        const fl = filter('lowpass', 1800, 0.7);
+        osc('sawtooth', f, 0.45, -5, fl); osc('square', f, 0.35, 5, fl); osc('sawtooth', f * 2, 0.15, 0, fl);
+        g.setValueAtTime(0, t); g.linearRampToValueAtTime(v, t + 0.12); g.setTargetAtTime(0, t + d, 0.2);
+        end = t + d + 1.2; break;
+      }
+      case 'bansuri': case 'shehnai': { // flute / reed with a meend (slide) into the note and vibrato
+        const reed = e.inst === 'shehnai';
+        const fl = filter('lowpass', reed ? f * 5 : f * 3, reed ? 2 : 0.7);
+        const o1 = osc(reed ? 'sawtooth' : 'sine', f, reed ? 0.5 : 1, 0, fl);
+        const o2 = osc(reed ? 'square' : 'triangle', f, reed ? 0.3 : 0.25, 0, fl);
+        const lfo = ctx.createOscillator(); lfo.frequency.value = 5.5;
+        const lg = ctx.createGain(); lg.gain.value = 18; lfo.connect(lg);
+        for (const o of [o1, o2]) {
+          o.detune.setValueAtTime(-70, t); o.detune.linearRampToValueAtTime(0, t + 0.07);
+          lg.connect(o.detune);
+        }
+        nodes.push(lfo);
+        if (!reed) { const br = ctx.createGain(); br.gain.value = 0.06; noise(br); br.connect(filter('bandpass', f * 2, 1)); nodes[nodes.length - 1].start(t, Math.random()); }
+        g.setValueAtTime(0, t); g.linearRampToValueAtTime(v, t + 0.06); g.setTargetAtTime(v * 0.8, t + 0.06, 0.3); g.setTargetAtTime(0, t + d, 0.09);
+        end = t + d + 0.6; break;
       }
       default: return;
     }

@@ -3,6 +3,7 @@
 
 const GRAVITY = 9.81;
 const PHYS_DT = 1 / 240;
+const PRESSURE_MIN = 0.35;
 
 const _up = new THREE.Vector3(), _fwd = new THREE.Vector3(), _right = new THREE.Vector3();
 const _tmp = new THREE.Vector3(), _tmp2 = new THREE.Vector3(), _tmp3 = new THREE.Vector3();
@@ -54,6 +55,8 @@ class Vehicle {
     this.dragC = def.engine.power / Math.pow(def.engine.top, 3);
     this.steer = 0; this.throttle = 0; this.brake = 0;
     this.nitro = 1; this.nitroActive = false;
+    // tyre pressure: 1 = normal road pressure (32 psi), PRESSURE_MIN = aired down (~11 psi)
+    this.pressure = 1; this.mud = 0;
     this.rpm = 0.2; this.gear = 1; this.gearLabel = 'N';
     this.contacts = 0; this.hullContacts = 0;
     this.airTime = 0; this.airRot = new THREE.Vector3(); this.maxAirHeight = 0;
@@ -200,8 +203,13 @@ class Vehicle {
     if (throttle < 0 && speedF < -def.engine.reverseTop) engineF = 0;
     const perDrive = engineF / this.nDrive;
 
+    // tyre pressure: hold deflate / inflate (letting air out is quicker than pumping it back)
+    if (input.deflate && !input.locked) this.pressure = Math.max(PRESSURE_MIN, this.pressure - dt * 0.28);
+    else if (input.inflate && !input.locked) this.pressure = Math.min(1, this.pressure + dt * 0.16);
+    const P = this.pressure, soft = (1 - P) / (1 - PRESSURE_MIN); // 0 = normal, 1 = fully aired down
+
     // ---- pass 1: suspension raycasts ----
-    let contacts = 0;
+    let contacts = 0, mudSum = 0;
     const upY = up.y;
     for (const w of this.wheels) {
       const M = w.worldMount.copy(w.mount).applyQuaternion(q).add(this.pos);
@@ -214,18 +222,24 @@ class Vehicle {
         t += err / upY;
         if (Math.abs(err) < 0.002) break;
       }
-      if (t > w.rest + w.r) { w.s = w.rest; w.comp = 0; continue; }
-      w.contact = true; contacts++;
-      w.s = t - w.r;
+      // bog: the wheel sinks in; soft tyres float on top better
+      w.mud = T.mudAt(M.x - up.x * t, M.z - up.z * t);
+      w.sink = w.mud * 0.32 * (0.35 + 0.65 * P);
+      t += w.sink / upY;
+      const rEff = w.r * (1 - 0.07 * soft); // a soft tyre sags a little
+      if (t > w.rest + rEff) { w.s = w.rest; w.comp = 0; w.mud = 0; continue; }
+      w.contact = true; contacts++; mudSum += w.mud;
+      w.s = t - rEff;
       w.comp = w.rest - Math.max(w.s, 0);
       w.point.set(M.x - up.x * t, M.y - up.y * t, M.z - up.z * t);
       T.getNormal(w.point.x, w.point.z, w.normal);
     }
     this.contacts = contacts;
+    this.mud = contacts ? mudSum / contacts : 0;
 
     // ---- pass 2: suspension + tyre forces ----
     const nW = this.wheels.length, wm = this.mass / nW;
-    const latK = (wm / dt) * 0.32;
+    const latK = (wm / dt) * 0.32 * (1 - 0.35 * soft); // soft tyres: vaguer steering
     const brakeK = (wm / dt) * 0.3;
     const muMap = map.friction;
     const holding = throttle === 0 && Math.abs(speedF) < 1.0 && !input.handbrake;
@@ -263,6 +277,8 @@ class Vehicle {
       const vLong = _vp.dot(_lf), vLat = _vp.dot(_ls);
 
       let mu = def.grip * muMap * (w.wet ? 0.75 : 1) * (w.rear ? def.rearGrip ?? 0.93 : 1);
+      // bog grip: terrible at road pressure, decent when aired down; soft tyres also grip a bit more anywhere
+      mu *= (1 + 0.08 * soft) * (1 - w.mud * (1 - (0.25 + 0.6 * soft)));
       const hb = input.handbrake && w.rear && !input.locked;
       if (hb) mu *= 0.6;
       const maxF = Fs * mu;
@@ -277,8 +293,8 @@ class Vehicle {
         Flong = hb || brake > 0 || holding ? 0 : Flong;
         Flong += clamp(-vLong * brakeK, -bF, bF);
       }
-      // rolling resistance (sand is draggy)
-      Flong -= clamp(vLong * wm * 2, -1, 1) * Fs * 0.012 * map.rolling;
+      // rolling resistance (sand is draggy, soft tyres more so)
+      Flong -= clamp(vLong * wm * 2, -1, 1) * Fs * 0.012 * map.rolling * (1 + 2 * soft);
 
       // friction circle
       const tot = Math.hypot(Flong, Flat);
@@ -296,6 +312,8 @@ class Vehicle {
       const hgt = _tmp.subVectors(this.pos, w.point).dot(up);
       _p.copy(w.point).addScaledVector(up, hgt * (1 - def.tireRoll));
       _f.copy(_lf).multiplyScalar(Flong).addScaledVector(_ls, Flat);
+      // bog suction: resists rolling regardless of tyre grip (this is what gets you stuck)
+      if (w.mud > 0) _f.addScaledVector(_lf, -clamp(vLong * 2, -1, 1) * Fs * 0.75 * w.mud * (0.3 + 0.7 * P) / (def.mudFloat || 1));
       this.addForce(_f, _p);
 
       // wheel spin for visuals / effects
