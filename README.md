@@ -21,13 +21,21 @@ If it runs slowly: pick **Performance** (or **Low-end PC** for older laptops / I
 | T | Back to checkpoint |
 | C | Change camera (chase / far / hood / cinematic) |
 | M | Mute · Esc: pause · H: hide help · F: FPS counter |
+| B | Change radio station |
+| N | Next song |
+| X | Drop the current delivery job (Expedition) |
 
 Gamepads work too: RT throttle, LT brake, left stick steer, A handbrake, X nitro.
 
 ## Content
 - **5 vehicles:** Trailhawk 4x4, Goliath monster truck (4-wheel steering), Sandviper dune buggy (RWD), Rally Raider (AWD), Ironhide 6x6. Each has its own handling and six paint colours.
-- **5 maps:** Pine Valley (forest and lake), Amber Dunes (desert), Frostpeak Pass (snow and ice, falling snow), Redstone Canyon (sunset mesas), Moonlit Dunes (night, headlights).
-- **2 modes:** Free Roam with stunt scoring (air time, flips, rolls, spins), and Checkpoint Rush, a timed lap through 10 gates. Best times are saved per map and vehicle.
+- **7 maps + Random World:** Pine Valley (forest and lake), Amber Dunes (desert), Frostpeak Pass (snow and ice, falling snow), Redstone Canyon (sunset mesas), Moonlit Dunes (night, headlights), Autumn Highlands (fall forest, river), Ashfall Badlands (volcano, lava pools). **Random World** generates brand-new terrain, biome and sun position from a random seed; click it again for another world.
+- **3 modes:**
+  - **Free Roam:** stunt scoring (air time, flips, rolls, spins).
+  - **Checkpoint Rush:** a timed lap through 10 gates. Best times are saved per map and vehicle.
+  - **Expedition:** open-world deliveries. Stop inside a teal outpost ring to take a job, then haul the cargo to another outpost. Fragile cargo loses value when you crash or land hard, and arriving fast earns a bonus. Find the purple viewpoints on hilltops for extra credits.
+- **Garage:** credits from deliveries, viewpoints, races and stunts buy Engine, Tyres and Nitro upgrades (3 levels each).
+- **Radio:** Maestro FM (classical: Beethoven, Grieg, Pachelbel, Petzold, Mozart), Bassline 101 (bass / EDM), Trailside Lo-Fi, and **My Music**, which plays songs you pick from your own PC (they stay on your PC and need re-adding after a page reload). All built-in music is synthesised in the browser.
 
 ## Files
 - `js/physics.js`: vehicle physics (raycast suspension, tyre friction circle, anti-roll bars, hull collisions, water, air control)
@@ -36,4 +44,6 @@ Gamepads work too: RT throttle, LT brake, left stick steer, A handbrake, X nitro
 - `js/maps.js`: biome definitions
 - `js/effects.js`: sky, particles, tyre tracks, snow
 - `js/audio.js`: synthesised engine, tyre and wind sound
+- `js/radio.js`: radio stations, music synthesiser, your own songs
+- `js/expedition.js`: Expedition mode (outposts, deliveries, viewpoints)
 - `js/game.js`: game loop, cameras, HUD, menus, modes

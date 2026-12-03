@@ -186,7 +186,7 @@ class Vehicle {
     // nitro
     let boost = 1;
     if (input.nitro && !input.locked && this.nitro > 0.01 && throttle > 0) {
-      boost = def.engine.nitro; this.nitro = Math.max(0, this.nitro - dt * 0.22); this.nitroActive = true;
+      boost = def.engine.nitro; this.nitro = Math.max(0, this.nitro - dt * (def.nitroDrain ?? 0.22)); this.nitroActive = true;
     } else {
       this.nitroActive = false; this.nitro = Math.min(1, this.nitro + dt * 0.045);
     }

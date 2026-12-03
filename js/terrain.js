@@ -382,6 +382,12 @@ class Terrain {
       color: this.map.water.color, roughness: 0.06, metalness: 0.15, transparent: true, opacity: 0.86,
       normalMap: tex.waterNormal, normalScale: new THREE.Vector2(0.25, 0.25),
     });
+    if (this.map.water.lava) {
+      // glowing, opaque lava instead of water
+      Object.assign(mat, { transparent: false, opacity: 1, roughness: 0.7, metalness: 0, emissiveIntensity: 1.8 });
+      mat.emissive.set(this.map.water.emissive);
+      mat.normalScale.set(1, 1);
+    }
     const m = new THREE.Mesh(geo, mat);
     m.position.y = this.waterLevel;
     m.receiveShadow = true;

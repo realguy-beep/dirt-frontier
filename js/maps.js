@@ -174,3 +174,129 @@ const MAPS = [
     props: DESERT_PROPS,
   },
 ];
+
+// ---------- extra hand-made biomes ----------
+MAPS.push(
+  {
+    id: 'autumn', name: 'Autumn Highlands', tag: 'Fall colours · Hills · River',
+    desc: 'Golden birch forest on steep rolling highlands, split by a cold winding river.',
+    seed: 5150,
+    thumb: 'linear-gradient(170deg,#9fb8d0 0%,#f0dcc0 42%,#c8742a 43%,#6a3a1a 100%)',
+    env: {
+      skyTop: 0x4a78b0, skyHorizon: 0xf0dcc4, skyBottom: 0x8a7a5a, sunDir: [-0.55, 0.38, 0.4], sunColor: 0xffe0b8,
+      sunIntensity: 2.8, hemiSky: 0xe8dcc8, hemiGround: 0x5a3a20, hemiIntensity: 0.95, fogDensity: 0.0028,
+      exposure: 0.92, night: false, stars: 0, envIntensity: 0.85,
+    },
+    water: { level: -7, color: 0x2c5260 },
+    friction: 0.9, rolling: 1.15,
+    dust: 0x7a5a3a, track: 0x3a2414, trackAlpha: 0.45, dustAmount: 0.8,
+    palette: { grassA: 0x8a7a32, grassB: 0xb0862e, leaf: 0xb4541e, dirt: 0x6a4a2c, rock: 0x7a7068, sand: 0xb8a07a, road: 0x7a5a3a },
+    height(x, z, n) {
+      let h = n.fbm(x * 0.0026, z * 0.0026, 5) * 30 + n.ridged(x * 0.004 - 11, z * 0.004 + 5, 3) * 16;
+      // a winding river valley across the map
+      const rv = z - 120 * Math.sin(x * 0.006) - n.noise2(x * 0.003, 7) * 60;
+      h -= 24 * Math.exp(-(rv * rv) / (40 * 40));
+      h += n.fbm(x * 0.03, z * 0.03, 2) * 1.2;
+      return h;
+    },
+    color(o, h, s, x, z, n, P, wl) {
+      const v = n.noise2(x * 0.012, z * 0.012) * 0.5 + 0.5;
+      o.copy(P.grassA).lerp(P.grassB, v);
+      const l = n.noise2(x * 0.05, z * 0.05);
+      if (l > 0.3) o.lerp(P.leaf, Math.min(0.6, (l - 0.3) * 1.5));
+      o.lerp(P.dirt, smoothstep(0.14, 0.3, s));
+      o.lerp(P.rock, smoothstep(0.36, 0.58, s));
+      if (wl !== null) o.lerp(P.sand, 1 - smoothstep(wl + 0.4, wl + 2.4, h));
+    },
+    props: [
+      { kind: 'broadleaf', count: 1300, maxSlope: 0.36, avoidRoad: 9, scale: [0.8, 1.5], cluster: -0.2, color: 0xc8641e, collide: true },
+      { kind: 'broadleaf', count: 700, maxSlope: 0.36, avoidRoad: 9, scale: [0.8, 1.4], cluster: -0.1, color: 0xe0a82a, collide: true },
+      { kind: 'pine', count: 450, maxSlope: 0.36, avoidRoad: 9, scale: [0.8, 1.5], cluster: 0.1, color: 0x34522a, collide: true },
+      { kind: 'rock', count: 300, maxSlope: 0.9, avoidRoad: 8, scale: [0.5, 2.6], color: 0x7a746c, collide: true },
+      { kind: 'shrub', count: 700, maxSlope: 0.45, avoidRoad: 4, scale: [0.6, 1.3], color: 0x9a5a22 },
+    ],
+  },
+  {
+    id: 'ash', name: 'Ashfall Badlands', tag: 'Volcano · Lava · Black sand',
+    desc: 'Black volcanic sand, jagged rock and glowing lava pools under a smoky sky. Stay out of the orange stuff.',
+    seed: 6660,
+    thumb: 'linear-gradient(170deg,#3a2a2a 0%,#a8604a 44%,#2a2422 45%,#ff6a1a 100%)',
+    env: {
+      skyTop: 0x2a2228, skyHorizon: 0xb07a5a, skyBottom: 0x3a2a24, sunDir: [0.3, 0.3, 0.6], sunColor: 0xffb890,
+      sunIntensity: 2.2, hemiSky: 0xc89a80, hemiGround: 0x301a14, hemiIntensity: 0.7, fogDensity: 0.0034,
+      exposure: 1.0, night: false, stars: 0, envIntensity: 0.6,
+    },
+    water: { level: -6, color: 0xff5a10, emissive: 0xff4a00, lava: true },
+    friction: 0.85, rolling: 1.3,
+    dust: 0x3a3434, track: 0x141210, trackAlpha: 0.55, dustAmount: 1.1,
+    palette: { ashA: 0x2e2b2a, ashB: 0x4a4542, rock: 0x1e1a1a, rust: 0x7a3a22, sulfur: 0xb8a040, road: 0x5a504a },
+    height(x, z, n) {
+      let h = n.ridged(x * 0.0024, z * 0.0024, 4) * 36 - 8;
+      h += n.fbm(x * 0.006 + 3, z * 0.006, 3) * 10;
+      // a volcano with a crater
+      const vx = x + 260, vz = z - 240, d2 = vx * vx + vz * vz;
+      h += 70 * Math.exp(-d2 / (140 * 140)) - 40 * Math.exp(-d2 / (40 * 40));
+      h += n.fbm(x * 0.04, z * 0.04, 2) * 0.9;
+      return h;
+    },
+    color(o, h, s, x, z, n, P, wl) {
+      const v = n.noise2(x * 0.02, z * 0.02) * 0.5 + 0.5;
+      o.copy(P.ashA).lerp(P.ashB, v);
+      const r = n.noise2(x * 0.008 + 9, z * 0.008);
+      if (r > 0.35) o.lerp(P.rust, Math.min(0.6, (r - 0.35) * 1.6));
+      o.lerp(P.rock, smoothstep(0.3, 0.55, s));
+      if (wl !== null) o.lerp(P.sulfur, (1 - smoothstep(wl + 0.3, wl + 2.0, h)) * 0.7);
+    },
+    props: [
+      { kind: 'rock', count: 520, maxSlope: 0.9, avoidRoad: 8, scale: [0.6, 3.4], color: 0x2a2424, collide: true },
+      { kind: 'deadtree', count: 160, maxSlope: 0.3, avoidRoad: 9, scale: [0.8, 1.4], collide: true },
+      { kind: 'shrub', count: 240, maxSlope: 0.3, avoidRoad: 4, scale: [0.4, 0.9], color: 0x4a4a2a },
+    ],
+  },
+);
+
+// ---------- Random World: new terrain recipe, biome and sun every time ----------
+const RANDOM_MAP_STYLES = ['pine', 'dunes', 'frost', 'canyon', 'autumn', 'ash', 'moon'];
+
+function makeRandomMap(seed) {
+  const r = mulberry32(seed);
+  const style = RANDOM_MAP_STYLES[Math.floor(r() * RANDOM_MAP_STYLES.length)];
+  const base = MAPS.find(m => m.id === style);
+  const amp = 16 + r() * 38, freq = 0.0016 + r() * 0.0024, ridge = r(), warp = r() * 90;
+  const bumps = 0.6 + r() * 1.6, ox = r() * 1000, oz = r() * 1000;
+  const terrace = r() < 0.25 ? 5 + r() * 6 : 0;
+  const lake = base.water ? true : r() < 0.3;
+  const la = r() * Math.PI * 2, ld = r() * 320, lx = Math.cos(la) * ld, lz = Math.sin(la) * ld;
+  const lr = 70 + r() * 90, lDepth = amp * 0.6 + 14;
+  const hills = [];
+  for (let i = 0, nh = Math.floor(r() * 4); i < nh; i++) hills.push([(r() * 2 - 1) * 420, (r() * 2 - 1) * 420, 25 + r() * 45, 60 + r() * 120]);
+  const az = r() * Math.PI * 2, el = base.env.night ? 0.55 : 0.2 + r() * 0.55;
+  const propMul = 0.6 + r() * 0.7;
+  return {
+    ...base,
+    id: 'random', random: true, bestId: 'random_' + seed, seed,
+    name: 'Random World', tag: base.name + ' style · seed ' + seed,
+    desc: 'Brand-new terrain generated from a random seed. Click again for another world.',
+    thumb: base.thumb,
+    env: { ...base.env, sunDir: [Math.cos(az) * (1 - el), el, Math.sin(az) * (1 - el)] },
+    water: lake ? { ...(base.water || { color: 0x2a5a6a }), level: -amp * 0.5 - 3 } : null,
+    height(x, z, n) {
+      const wx = x + n.noise2(x * 0.002 + ox, z * 0.002) * warp, wz = z + n.noise2(x * 0.002, z * 0.002 + oz) * warp;
+      let h = n.fbm(wx * freq + ox, wz * freq + oz, 5) * amp;
+      h += n.ridged(wx * freq * 2.2 - oz, wz * freq * 2.2 + ox, 3) * amp * 0.5 * ridge;
+      for (const [hx, hz, hh, hr] of hills) { const dx = x - hx, dz = z - hz; h += hh * Math.exp(-(dx * dx + dz * dz) / (hr * hr)); }
+      if (terrace) { const k = h / terrace, fl = Math.floor(k); h = (fl + smoothstep(0.55, 1, k - fl)) * terrace; }
+      if (lake) { const dx = x - lx, dz = z - lz; h -= lDepth * Math.exp(-(dx * dx + dz * dz) / (lr * lr)); }
+      return h + n.fbm(x * 0.025, z * 0.025, 2) * bumps;
+    },
+    props: base.props.map(p => ({ ...p, count: Math.round(p.count * propMul) })),
+  };
+}
+
+// the menu card; game.js swaps in a generated map when it's selected
+MAPS.push({
+  id: 'random', random: true, name: 'Random World', tag: 'New terrain every time',
+  desc: 'Generates a brand-new world from a random seed. Click it again for another one.',
+  seed: 1, thumb: 'conic-gradient(from 30deg,#5c8a34,#e0b06a,#dfe8f2,#c0532c,#c8742a,#2a2422,#5c8a34)',
+  env: MAPS[0].env, water: null, palette: MAPS[0].palette, props: [], height: () => 0, color: MAPS[0].color,
+});

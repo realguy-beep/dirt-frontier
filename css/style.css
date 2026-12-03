@@ -173,6 +173,50 @@ kbd {
 .help-title { font-size: 13px; letter-spacing: 3px; color: var(--accent2); font-weight: 700; }
 .help-title small { color: var(--muted); letter-spacing: 1px; }
 
+/* ---------- garage ---------- */
+.credits { float: right; color: var(--accent2); letter-spacing: 1px; }
+.upgrades { display: grid; gap: 6px; }
+.upg { display: grid; grid-template-columns: 1fr auto auto; gap: 10px; align-items: center; }
+.upg b { display: block; font-size: 15px; }
+.upg small { color: var(--muted); font-size: 12px; font-weight: 600; }
+.upg .pips { display: flex; gap: 3px; }
+.upg .pips i { width: 10px; height: 10px; border-radius: 3px; background: rgba(255, 255, 255, 0.15); }
+.upg .pips i.on { background: var(--accent); }
+.upg button { padding: 5px 10px; border-radius: 8px; border: 1px solid var(--line); background: rgba(255, 138, 31, 0.2); color: var(--text); font-weight: 700; font-size: 13px; }
+.upg button:disabled { opacity: 0.4; cursor: default; background: rgba(255, 255, 255, 0.05); }
+.dice { margin-left: 8px; font-size: 11px; letter-spacing: 1px; color: var(--accent2); vertical-align: middle; }
+
+/* ---------- radio ---------- */
+.radio-slot { position: absolute; bottom: 40px; left: 50%; transform: translateX(-50%); width: 300px; }
+#pauseRadioSlot .radio { margin-top: 8px; text-align: left; }
+.radio { padding: 12px 14px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); backdrop-filter: blur(10px); }
+.radio-top { display: flex; align-items: center; gap: 8px; }
+.radio-top .arrow { width: 32px; height: 32px; font-size: 12px; }
+.radio-st { flex: 1; text-align: center; }
+.radio-st b { display: block; font: 400 18px var(--display); letter-spacing: 1px; }
+.radio-st small { color: var(--accent2); font-weight: 700; font-size: 12px; letter-spacing: 2px; text-transform: uppercase; }
+.radio-now { margin: 8px 0; text-align: center; min-height: 36px; }
+.radio-now span { display: block; font-weight: 700; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.radio-now small { color: var(--muted); font-size: 13px; font-weight: 600; }
+.radio-ctl { display: flex; gap: 6px; align-items: center; }
+.radio-ctl button, .modal .radio-ctl button {
+  padding: 5px 10px; font-size: 14px; border-radius: 8px; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.07); color: var(--text); font-weight: 700; letter-spacing: 0;
+}
+.radio-ctl input { flex: 1; min-width: 60px; accent-color: var(--accent); }
+.radio-tracks { margin-top: 8px; max-height: 180px; overflow-y: auto; display: grid; gap: 3px; }
+.radio-tracks button, .modal .radio-tracks button {
+  text-align: left; padding: 5px 8px; border-radius: 7px; border: 0; background: rgba(255, 255, 255, 0.05); color: var(--text); font-size: 14px; letter-spacing: 0;
+}
+.radio-tracks button.on { background: rgba(255, 138, 31, 0.25); }
+.radio-tracks b { font-weight: 700; } .radio-tracks small { color: var(--muted); margin-left: 6px; }
+.radio-add { display: block; margin-top: 8px; padding: 7px; border-radius: 8px; border: 1px dashed var(--accent); color: var(--accent2); text-align: center; font-weight: 700; cursor: pointer; }
+#nowPlaying {
+  position: absolute; top: 18px; left: 50%; transform: translate(-50%, -12px); padding: 7px 16px; border-radius: 20px;
+  background: rgba(0, 0, 0, 0.6); font-weight: 600; font-size: 15px; opacity: 0; transition: 0.4s; white-space: nowrap;
+}
+#nowPlaying.show { opacity: 1; transform: translate(-50%, 0); }
+
+@media (max-width: 1000px) { .radio-slot { display: none; } }
 @media (max-width: 900px) {
   .panel { width: 280px; }
   .brand h1 { font-size: 36px; }

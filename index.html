@@ -37,7 +37,28 @@
     <div id="vehStats" class="stats"></div>
     <div class="panel-label sm">Paint</div>
     <div id="paints" class="paints"></div>
+    <div class="panel-label sm">Garage <span id="credits" class="credits"></span></div>
+    <div id="upgrades" class="upgrades"></div>
   </section>
+
+  <div id="menuRadioSlot" class="radio-slot">
+    <div id="radio" class="radio">
+      <div class="radio-top">
+        <button id="rPrevSt" class="arrow" aria-label="Previous station">&#9664;</button>
+        <div class="radio-st"><b id="rStation"></b><small id="rGenre"></small></div>
+        <button id="rNextSt" class="arrow" aria-label="Next station">&#9654;</button>
+      </div>
+      <div class="radio-now"><span id="rTitle"></span><small id="rArtist"></small></div>
+      <div class="radio-ctl">
+        <button id="rPrev" aria-label="Previous song">&#9198;</button>
+        <button id="rList">&#9776; Songs</button>
+        <button id="rNext" aria-label="Next song">&#9197;</button>
+        <input type="range" id="rVol" min="0" max="1" step="0.05" aria-label="Radio volume">
+      </div>
+      <div id="rTracks" class="radio-tracks hidden"></div>
+      <label id="rAdd" class="radio-add hidden">+ Add songs from your PC<input type="file" id="rFiles" accept="audio/*" multiple hidden></label>
+    </div>
+  </div>
 
   <section class="panel map-panel">
     <div class="panel-label">Terrain</div>
@@ -46,6 +67,7 @@
     <div class="seg" id="modeSeg">
       <button data-mode="free" class="on">Free Roam</button>
       <button data-mode="race">Checkpoint Rush</button>
+      <button data-mode="exp">Expedition</button>
     </div>
     <div class="panel-label sm">Graphics</div>
     <div class="seg" id="qualSeg">
@@ -75,6 +97,7 @@
   <div id="bigText"></div>
   <div id="hint"></div>
   <div id="fps" class="hidden"></div>
+  <div id="nowPlaying"></div>
   <div id="help" class="hud-box">
     <div class="help-title">CONTROLS <small>(H to hide)</small></div>
     <div><kbd>W</kbd><kbd>S</kbd> / <kbd>&uarr;</kbd><kbd>&darr;</kbd> throttle · brake · reverse</div>
@@ -83,6 +106,7 @@
     <div>In the air: <kbd>W</kbd><kbd>S</kbd> flip · <kbd>A</kbd><kbd>D</kbd> spin · <kbd>Q</kbd><kbd>E</kbd> roll</div>
     <div><kbd>R</kbd> flip upright · <kbd>T</kbd> back to checkpoint</div>
     <div><kbd>C</kbd> camera · <kbd>M</kbd> mute · <kbd>Esc</kbd> pause</div>
+    <div><kbd>B</kbd> radio station · <kbd>N</kbd> next song · <kbd>X</kbd> drop job</div>
   </div>
 </div>
 
@@ -94,6 +118,7 @@
     <button data-act="restart">Restart</button>
     <button data-act="menu">Main Menu</button>
     <label class="opt"><input type="checkbox" id="optSound" checked> Sound</label>
+    <div id="pauseRadioSlot"></div>
   </div>
 </div>
 
@@ -102,6 +127,7 @@
     <h2>FINISH!</h2>
     <div id="finishTime" class="big"></div>
     <div id="finishBest" class="sub"></div>
+    <div id="finishCredits" class="sub"></div>
     <button data-act="restart" class="primary">Race Again</button>
     <button data-act="menu">Main Menu</button>
   </div>
@@ -120,6 +146,8 @@
 <script src="js/vehicles.js"></script>
 <script src="js/physics.js"></script>
 <script src="js/audio.js"></script>
+<script src="js/radio.js"></script>
+<script src="js/expedition.js"></script>
 <script src="js/game.js"></script>
 </body>
 </html>

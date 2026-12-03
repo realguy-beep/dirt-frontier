@@ -54,11 +54,16 @@
   };
   state.mapIdx = clamp(state.mapIdx | 0, 0, MAPS.length - 1);
   state.vehIdx = clamp(state.vehIdx | 0, 0, VEHICLES.length - 1);
-  if (state.mode !== 'free' && state.mode !== 'race') state.mode = 'free';
+  if (!['free', 'race', 'exp'].includes(state.mode)) state.mode = 'free';
+  state.randSeed = store.get('randSeed', 0) || newSeed();
+  state.credits = store.get('credits', 0);
+  state.upg = Object.assign({ engine: 0, tyres: 0, nitro: 0 }, store.get('upg', {}));
+  function newSeed() { return 1 + Math.floor(Math.random() * 99999); }
   if (!['high', 'low', 'min'].includes(state.quality)) state.quality = 'high';
   audio.muted = state.muted;
 
-  let terrain = null, vehicle = null, tracks = null, weather = null, minimapImg = null;
+  let terrain = null, vehicle = null, tracks = null, weather = null, minimapImg = null, expedition = null, crate = null;
+  const radio = new Radio(audio);
   let builtKey = '';
   const race = { next: 1, time: 0, lastCp: 0, countdown: 0, lastBeep: 0 };
   const stunt = { score: 0, best: 0 };
@@ -212,13 +217,17 @@
   }
 
   // Build terrain (only if map/quality changed) and the vehicle.
+  const worldKey = () => state.mapIdx + '|' + state.quality + '|' + (MAPS[state.mapIdx].random ? state.randSeed : '');
   function ensureWorld(cb) {
-    const key = state.mapIdx + '|' + state.quality;
-    if (key === builtKey && terrain) { spawnVehicle(); cb && cb(); return; }
+    if (worldKey() === builtKey && terrain) { spawnVehicle(); cb && cb(); return; }
     loading(true, 'Generating ' + MAPS[state.mapIdx].name + '…');
     // let the loading screen paint before the heavy work
     requestAnimationFrame(() => setTimeout(() => {
+      // read the selection now, not when queued: the player may have clicked another map meanwhile
+      const key = worldKey();
+      if (key === builtKey && terrain) { loading(false); cb && cb(); return; }
       try {
+        if (MAPS[state.mapIdx].random) Object.assign(MAPS[state.mapIdx], makeRandomMap(state.randSeed));
         const map = MAPS[state.mapIdx];
         if (terrain) terrain.dispose();
         if (tracks) tracks.dispose();
@@ -230,6 +239,7 @@
         tracks = new TrackMarks(scene, map.track, map.trackAlpha);
         if (map.weather) weather = new Weather(scene, map.weather);
         buildCheckpoints();
+        buildExpedition(map);
         minimapImg = terrain.buildMinimap();
         builtKey = key;
         spawnVehicle();
@@ -245,11 +255,82 @@
     }, 30));
   }
 
+  function buildExpedition(map) {
+    if (expedition) expedition.dispose();
+    const dkey = 'disc_' + (map.bestId || map.id);
+    const discovered = new Set(store.get(dkey, []));
+    expedition = new Expedition(scene, terrain, map, {
+      popup, chime: () => audio.chime(), addCredits, discovered,
+      saveDiscovered: () => store.set(dkey, [...discovered]),
+    });
+    applyEnvIntensity(expedition.root);
+  }
+
+  // ---------- credits & garage upgrades ----------
+  const UPGRADES = [
+    { id: 'engine', name: 'Engine', desc: '+8% power per level' },
+    { id: 'tyres', name: 'Tyres', desc: '+5% grip per level' },
+    { id: 'nitro', name: 'Nitro', desc: 'stronger, longer boost' },
+  ];
+  const UPG_COST = [500, 1200, 2400];
+  function addCredits(n) {
+    if (!n) return;
+    state.credits += n; store.set('credits', state.credits);
+  }
+  function upgradedDef(def) {
+    const u = state.upg;
+    return {
+      ...def,
+      engine: { ...def.engine, power: def.engine.power * (1 + 0.08 * u.engine), force: def.engine.force * (1 + 0.08 * u.engine),
+        top: def.engine.top * (1 + 0.03 * u.engine), nitro: def.engine.nitro + 0.08 * u.nitro },
+      grip: def.grip * (1 + 0.05 * u.tyres),
+      nitroDrain: 0.22 * (1 - 0.12 * u.nitro),
+    };
+  }
+  function refreshGarage() {
+    $('credits').textContent = state.credits.toLocaleString() + ' cr';
+    $('upgrades').innerHTML = '';
+    for (const U of UPGRADES) {
+      const lvl = state.upg[U.id], cost = UPG_COST[lvl];
+      const row = document.createElement('div');
+      row.className = 'upg';
+      row.innerHTML = `<div><b>${U.name}</b><small>${U.desc}</small></div><div class="pips">${[0, 1, 2].map(i => `<i class="${i < lvl ? 'on' : ''}"></i>`).join('')}</div>`;
+      const b = document.createElement('button');
+      if (cost === undefined) { b.textContent = 'MAX'; b.disabled = true; }
+      else { b.textContent = cost + ' cr'; b.disabled = state.credits < cost; }
+      b.onclick = () => {
+        if (cost === undefined || state.credits < cost) return;
+        state.credits -= cost; store.set('credits', state.credits);
+        state.upg[U.id]++; store.set('upg', state.upg);
+        audio.init(); audio.chime();
+        refreshGarage();
+        if (terrain) spawnVehicle();
+      };
+      row.appendChild(b);
+      $('upgrades').appendChild(row);
+    }
+  }
+
+  function makeCrate() {
+    const g = new THREE.Group();
+    const m = new THREE.MeshStandardMaterial({ color: 0xa8763e, roughness: 0.85 });
+    const band = new THREE.MeshStandardMaterial({ color: 0x3a2a1a, roughness: 0.7 });
+    const box = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.7, 0.9), m);
+    const b1 = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.72, 0.12), band);
+    box.castShadow = true;
+    g.add(box, b1);
+    return g;
+  }
+
   function spawnVehicle() {
-    const map = MAPS[state.mapIdx], def = VEHICLES[state.vehIdx];
+    const map = MAPS[state.mapIdx], def = upgradedDef(VEHICLES[state.vehIdx]);
     if (vehicle) vehicle.dispose(scene);
     const paint = state.paint[def.id] ?? def.colors[0];
     vehicle = new Vehicle(def, terrain, map, { paint, night: map.env.night });
+    crate = makeCrate();
+    crate.position.set(0, def.hull.y1 + 0.38, def.hull.z0 * 0.45);
+    crate.visible = false;
+    vehicle.group.add(crate);
     applyEnvIntensity(vehicle.group);
     scene.add(vehicle.group);
     placeAtCheckpoint(0);
@@ -293,17 +374,24 @@
     MAPS.forEach((m, i) => {
       const b = document.createElement('button');
       b.className = 'map-card' + (i === state.mapIdx ? ' on' : '');
-      b.innerHTML = `<div class="thumb" style="background:${m.thumb}"></div><div><b>${m.name}</b><small>${m.tag}</small></div>`;
+      const dice = m.random ? '<span class="dice">&#127922; NEW</span>' : '';
+      b.innerHTML = `<div class="thumb" style="background:${m.thumb}"></div><div><b>${m.name}${dice}</b><small>${m.tag}</small></div>`;
       b.title = m.desc;
       b.onclick = () => {
-        if (state.mapIdx === i) return;
+        if (state.mapIdx === i) {
+          if (!m.random) return;
+          state.randSeed = newSeed(); // click Random World again for a new world
+        }
+        if (m.random) store.set('randSeed', state.randSeed);
         state.mapIdx = i; store.set('map', i);
-        refreshMenu(); ensureWorld();
+        ensureWorld(() => refreshMenu());
+        refreshMenu();
       };
       $('mapList').appendChild(b);
     });
     document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === state.mode));
     document.querySelectorAll('#qualSeg button').forEach(b => b.classList.toggle('on', b.dataset.q === state.quality));
+    refreshGarage();
   }
 
   function changeVehicle(d) {
@@ -324,7 +412,9 @@
   function showMenu() {
     state.phase = 'menu';
     $('menu').classList.remove('hidden');
+    $('menuRadioSlot').appendChild($('radio'));
     $('hud').classList.add('hidden');
+    if (expedition) expedition.setActive(false);
     $('pause').classList.add('hidden');
     $('finish').classList.add('hidden');
     arrow.visible = false;
@@ -352,9 +442,13 @@
     upsideTimer = 0;
     helpTimer = 12;
     $('help').classList.remove('fade', 'hidden');
+    expedition.setActive(state.mode === 'exp');
     if (state.mode === 'race') {
       state.phase = 'countdown';
       race.countdown = 3.0; race.lastBeep = 4;
+    } else if (state.mode === 'exp') {
+      state.phase = 'playing';
+      popup('EXPEDITION', 'Stop in a teal ring for delivery jobs · find purple viewpoints');
     } else {
       state.phase = 'playing';
       popup('FREE ROAM', 'Explore · jump · flip for points');
@@ -365,10 +459,13 @@
 
   function finishRace() {
     state.phase = 'finished';
-    const key = 'best_' + MAPS[state.mapIdx].id + '_' + VEHICLES[state.vehIdx].id;
+    const key = bestKey();
     const best = store.get(key, null);
     const isBest = best === null || race.time < best;
     if (isBest) store.set(key, race.time);
+    const earned = 250 + (isBest ? 100 : 0);
+    addCredits(earned);
+    $('finishCredits').textContent = '+' + earned + ' credits for the garage';
     $('finishTime').textContent = fmtTime(race.time);
     $('finishBest').textContent = isBest ? (best === null ? 'First time set!' : 'NEW BEST! (was ' + fmtTime(best) + ')') : 'Best: ' + fmtTime(best);
     $('finish').classList.remove('hidden');
@@ -379,7 +476,7 @@
 
   function setPaused(p) {
     if (p && state.phase !== 'playing' && state.phase !== 'countdown') return;
-    if (p) { state.prevPhase = state.phase; state.phase = 'paused'; $('pause').classList.remove('hidden'); }
+    if (p) { state.prevPhase = state.phase; state.phase = 'paused'; $('pause').classList.remove('hidden'); $('pauseRadioSlot').appendChild($('radio')); }
     else if (state.phase === 'paused') { state.phase = state.prevPhase || 'playing'; $('pause').classList.add('hidden'); }
   }
 
@@ -499,6 +596,29 @@
         c.lineWidth = 2; c.strokeStyle = 'rgba(0,0,0,0.6)'; c.stroke();
       }
     }
+    // expedition markers
+    if (state.mode === 'exp' && expedition && state.phase !== 'menu') {
+      const cs = Math.cos(rot), sn = Math.sin(rot), maxd = half - 10;
+      const mark = (x, z, draw, clampEdge) => {
+        const dx = x - v.pos.x, dz = z - v.pos.z;
+        let px = (dx * cs - dz * sn) * scale, py = (dx * sn + dz * cs) * scale;
+        const d = Math.hypot(px, py);
+        if (d > maxd) { if (!clampEdge) return; px *= maxd / d; py *= maxd / d; }
+        draw(half + px, half + py);
+      };
+      expedition.views.forEach(w => mark(w.x, w.z, (x, y) => {
+        c.beginPath(); c.moveTo(x, y - 6); c.lineTo(x + 5, y + 4); c.lineTo(x - 5, y + 4); c.closePath();
+        c.fillStyle = w.found ? 'rgba(90,220,110,0.8)' : '#c060ff'; c.fill();
+        c.lineWidth = 1.5; c.strokeStyle = 'rgba(0,0,0,0.6)'; c.stroke();
+      }, !w.found));
+      const j = expedition.job;
+      expedition.outposts.forEach((o, i) => mark(o.x, o.z, (x, y) => {
+        const tgt = j && j.to === i;
+        c.fillStyle = tgt ? '#ffd34a' : '#2ad0c0';
+        c.fillRect(x - (tgt ? 6 : 4.5), y - (tgt ? 6 : 4.5), tgt ? 12 : 9, tgt ? 12 : 9);
+        c.lineWidth = 2; c.strokeStyle = 'rgba(0,0,0,0.6)'; c.strokeRect(x - (tgt ? 6 : 4.5), y - (tgt ? 6 : 4.5), tgt ? 12 : 9, tgt ? 12 : 9);
+      }, !j || j.to === i));
+    }
     // player arrow
     c.save(); c.translate(half, half);
     c.beginPath(); c.moveTo(0, -9); c.lineTo(6.5, 7); c.lineTo(0, 3.5); c.lineTo(-6.5, 7); c.closePath();
@@ -509,14 +629,80 @@
   }
   const _mmFwd = new THREE.Vector3();
 
+  const bestKey = () => 'best_' + (MAPS[state.mapIdx].bestId || MAPS[state.mapIdx].id) + '_' + VEHICLES[state.vehIdx].id;
+
+  // ---------- radio UI ----------
+  radio.volume = store.get('radioVol', 0.6);
+  let npTimer = null;
+  function refreshRadio() {
+    const st = radio.station, tr = radio.track;
+    $('rStation').textContent = st.name;
+    $('rGenre').textContent = st.genre;
+    $('rTitle').textContent = st.id === 'off' ? 'Press B or the arrows to tune in' : tr ? tr.title : (st.id === 'mine' ? 'No songs added yet' : '—');
+    $('rArtist').textContent = tr ? tr.artist : '';
+    $('rAdd').classList.toggle('hidden', st.id !== 'mine');
+    $('rVol').value = radio.volume;
+    const list = $('rTracks');
+    list.innerHTML = '';
+    st.tracks.forEach((t, i) => {
+      const b = document.createElement('button');
+      b.className = i === radio.trackIdx ? 'on' : '';
+      b.innerHTML = `<b>${t.title.replace(/</g, '&lt;')}</b><small>${t.artist.replace(/</g, '&lt;')}</small>`;
+      b.onclick = () => { audio.init(); radio.playTrack(i); };
+      list.appendChild(b);
+    });
+    // in-game "now playing" toast
+    if (state.phase !== 'menu' && st.id !== 'off' && tr) {
+      $('nowPlaying').innerHTML = `&#9835; <b>${tr.title.replace(/</g, '&lt;')}</b> · ${st.name}`;
+      $('nowPlaying').classList.add('show');
+      clearTimeout(npTimer);
+      npTimer = setTimeout(() => $('nowPlaying').classList.remove('show'), 4000);
+    }
+    store.set('radioSt', radio.stationIdx === 4 ? 0 : radio.stationIdx);
+  }
+  radio.onChange = refreshRadio;
+  const tune = f => () => { audio.init(); f(); };
+  $('rPrevSt').onclick = tune(() => radio.nextStation(-1));
+  $('rNextSt').onclick = tune(() => radio.nextStation(1));
+  $('rPrev').onclick = tune(() => radio.nextTrack(-1));
+  $('rNext').onclick = tune(() => radio.nextTrack(1));
+  $('rList').onclick = () => $('rTracks').classList.toggle('hidden');
+  $('rVol').oninput = e => { radio.setVolume(parseFloat(e.target.value)); store.set('radioVol', radio.volume); };
+  $('rFiles').onchange = e => {
+    audio.init();
+    const before = radio.myTracks.length;
+    radio.addFiles(e.target.files);
+    e.target.value = '';
+    if (radio.myTracks.length > before) radio.playTrack(before); else refreshRadio();
+  };
+  // resume the last station on the first click / key press (browsers need a gesture before audio)
+  const savedSt = store.get('radioSt', 0);
+  const firstGesture = () => {
+    window.removeEventListener('pointerdown', firstGesture); window.removeEventListener('keydown', firstGesture);
+    audio.init(); audio.setMuted(state.muted);
+    if (savedSt && radio.stationIdx === 0) radio.setStation(savedSt);
+  };
+  window.addEventListener('pointerdown', firstGesture); window.addEventListener('keydown', firstGesture);
+  refreshRadio();
+
   function updateModeBox() {
     if (state.mode === 'race') {
       $('modeTitle').textContent = 'Checkpoint Rush · ' + MAPS[state.mapIdx].name;
       $('modeMain').textContent = fmtTime(race.time);
       const K = terrain.checkpoints.length;
       const passed = race.next === 0 ? K - 1 : race.next - 1;
-      const best = store.get('best_' + MAPS[state.mapIdx].id + '_' + VEHICLES[state.vehIdx].id, null);
+      const best = store.get(bestKey(), null);
       $('modeSub').textContent = 'Checkpoint ' + passed + ' / ' + K + (best !== null ? '\nBest ' + fmtTime(best) : '');
+    } else if (state.mode === 'exp') {
+      $('modeTitle').textContent = 'Expedition · ' + MAPS[state.mapIdx].name;
+      $('modeMain').textContent = state.credits.toLocaleString() + ' cr';
+      const j = expedition.job, views = 'Viewpoints ' + expedition.foundCount + ' / ' + expedition.views.length;
+      if (j) {
+        const o = expedition.outposts[j.to], d = Math.hypot(o.x - vehicle.pos.x, o.z - vehicle.pos.z);
+        const left = j.limit - j.time;
+        $('modeSub').textContent = j.cargo.name + ' → ' + o.name + '\n' + Math.round(d) + ' m · cargo ' + Math.round(j.condition) + '% · ' +
+          (left > 0 ? 'bonus ' + fmtTime(left).replace(/\.\d+$/, '') : 'late') + '\n' + views;
+      } else $('modeSub').textContent = 'Find an outpost (teal) for a job\n' + views;
     } else {
       $('modeTitle').textContent = 'Free Roam · ' + MAPS[state.mapIdx].name;
       $('modeMain').textContent = stunt.score.toLocaleString() + ' pts';
@@ -538,6 +724,9 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) setPaused(true); });
 
   function onKeyPress(code) {
+    // radio works everywhere
+    if (code === 'KeyN') { audio.init(); if (radio.stationIdx === 0) radio.setStation(1); else radio.nextTrack(1); return; }
+    if (code === 'KeyB') { audio.init(); radio.nextStation(1); return; }
     if (state.phase === 'menu') {
       if (code === 'Enter') startRun();
       else if (code === 'ArrowLeft') changeVehicle(-1);
@@ -550,7 +739,11 @@
     }
     if (state.phase === 'finished' && code === 'Enter') { startRun(); return; }
     if (state.phase !== 'playing') return;
-    if (code === 'KeyR') { vehicle.flipUpright(); for (const w of vehicle.wheels) tracks.break(w.i); }
+    if (code === 'KeyR') {
+      vehicle.flipUpright(); for (const w of vehicle.wheels) tracks.break(w.i);
+      if (state.mode === 'exp') expedition.damage(12);
+    }
+    else if (code === 'KeyX' && state.mode === 'exp') expedition.abandon();
     else if (code === 'KeyT') respawnCheckpoint();
     else if (code === 'KeyC') { state.camMode = (state.camMode + 1) % 4; camState.init = false; popup(['Chase cam', 'Far cam', 'Hood cam', 'Cinematic cam'][state.camMode]); }
     else if (code === 'KeyF') { $('fps').classList.toggle('hidden'); }
@@ -748,6 +941,7 @@
     for (const e of v.events) {
       if (e.type === 'land') {
         if (e.impact > 4) audio.thud(e.impact);
+        if (state.mode === 'exp' && e.impact > 5) expedition.damage((e.impact - 5) * 3);
         if (state.phase !== 'playing') continue;
         if (e.air < 0.7) continue;
         if (!e.clean) { if (e.air > 1) popup('WIPEOUT', 'land on your wheels!', true); continue; }
@@ -762,11 +956,13 @@
         if (spins) { pts += spins * 220; parts.push(spins * 180 + '° spin'); }
         let title = parts.length ? parts.join(' + ') : (e.air > 2.2 ? 'HUGE AIR' : e.air > 1.3 ? 'BIG AIR' : 'AIR');
         stunt.score += pts;
+        addCredits(Math.floor(pts / 20));
         stunt.best = Math.max(stunt.best, pts);
         popup(title, '+' + pts + '  ·  ' + e.air.toFixed(1) + 's air');
         if (parts.length) audio.chime();
       } else if (e.type === 'hit') {
         audio.thud(e.strength * 0.8);
+        if (state.mode === 'exp' && e.strength > 3) expedition.damage((e.strength - 3) * 2.5);
       }
     }
     v.events.length = 0;
@@ -802,10 +998,11 @@
   }
 
   function updateArrow(dt) {
-    const show = state.mode === 'race' && (state.phase === 'playing' || state.phase === 'countdown') && state.camMode !== 2;
-    arrow.visible = show;
+    const expT = state.mode === 'exp' && state.phase === 'playing' ? expedition.target(vehicle.pos) : null;
+    const show = ((state.mode === 'race' && (state.phase === 'playing' || state.phase === 'countdown')) || expT) && state.camMode !== 2;
+    arrow.visible = !!show;
     if (!show) return;
-    const v = vehicle, cp = terrain.checkpoints[race.next];
+    const v = vehicle, cp = expT || terrain.checkpoints[race.next];
     arrow.position.set(v.pos.x, v.pos.y + v.def.hull.y1 + 1.4, v.pos.z);
     arrow.lookAt(cp.x, arrow.position.y, cp.z);
     const s = 1 + Math.sin(state.time * 5) * 0.06;
@@ -820,10 +1017,14 @@
     if (drownTimer > 3) {
       drownTimer = 0;
       respawnCheckpoint();
-      popup('ENGINE FLOODED', 'respawned at checkpoint', true);
+      const lava = MAPS[state.mapIdx].water && MAPS[state.mapIdx].water.lava;
+      popup(lava ? 'TOO HOT!' : 'ENGINE FLOODED', 'respawned at checkpoint', true);
+      if (state.mode === 'exp') expedition.damage(40);
     }
+    const lavaMap = MAPS[state.mapIdx].water && MAPS[state.mapIdx].water.lava;
     if (upsideTimer > 1.2) hint('Stuck? Press R to flip upright');
-    else if (drownTimer > 0) hint('Too deep! Engine flooding…');
+    else if (drownTimer > 0) hint(lavaMap ? 'LAVA! Get out!' : 'Too deep! Engine flooding…');
+    else if (state.mode === 'exp' && state.phase === 'playing') hint(expedition.hint(vehicle.pos));
     else hint('');
     if (helpTimer > 0) {
       helpTimer -= dt;
@@ -851,6 +1052,8 @@
       if (steps >= 40) acc = 0;
       vehicle.syncVisual(dt, acc / PHYS_DT);
       updateRace(dt);
+      if (state.mode === 'exp' && state.phase === 'playing') expedition.update(dt, vehicle);
+      crate.visible = state.mode === 'exp' && !!expedition.job;
       handleVehicleEvents();
       if (state.phase !== 'menu') emitEffects(dt);
       particles.update(dt);
@@ -900,5 +1103,5 @@
   requestAnimationFrame(t => { last = t; frame(t); });
 
   // debug hook for testing in the console
-  window.__game = { state, dynRes, get vehicle() { return vehicle; }, get terrain() { return terrain; }, race, keys, startRun, showMenu };
+  window.__game = { state, dynRes, radio, get expedition() { return expedition; }, addCredits, get vehicle() { return vehicle; }, get terrain() { return terrain; }, race, keys, startRun, showMenu };
 })();
