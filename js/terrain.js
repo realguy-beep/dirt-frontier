@@ -3,6 +3,31 @@
 
 const WORLD_SIZE = 1024;
 
+// Plank (wood) or chequer-plate (steel) pattern for bridge decks; boxes map v along their length
+const _deckTex = {};
+function deckTexture(steel) {
+  const k = steel ? 's' : 'w';
+  if (_deckTex[k]) return _deckTex[k];
+  const c = document.createElement('canvas'); c.width = 64; c.height = 128;
+  const x = c.getContext('2d'), r = mulberry32(steel ? 5 : 9);
+  if (steel) {
+    x.fillStyle = '#8c8884'; x.fillRect(0, 0, 64, 128);
+    x.fillStyle = '#6e6a66';
+    for (let j = 0; j < 128; j += 8) for (let i = (j / 8) % 2 * 8; i < 64; i += 16) x.fillRect(i + 2, j + 2, 9, 3);
+    x.fillStyle = '#5a5652'; x.fillRect(0, 0, 64, 2);
+  } else {
+    for (let j = 0; j < 128; j += 16) {
+      const v = 150 + Math.floor(r() * 50);
+      x.fillStyle = `rgb(${v},${v * 0.82 | 0},${v * 0.66 | 0})`; x.fillRect(0, j, 64, 16);
+      x.fillStyle = 'rgba(40,24,12,0.8)'; x.fillRect(0, j, 64, 2);
+      x.fillStyle = 'rgba(60,36,18,0.35)'; for (let n = 0; n < 4; n++) x.fillRect(r() * 64, j + 3 + r() * 10, 10 + r() * 20, 1);
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1, 3); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return (_deckTex[k] = t);
+}
+
 // Merge non-indexed geometries (position, normal, color) into one BufferGeometry
 function mergeGeoms(list) {
   let total = 0;
@@ -13,6 +38,7 @@ function mergeGeoms(list) {
     return ng;
   });
   const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3), col = new Float32Array(total * 3);
+  const hasUv = parts.every(g => g.attributes.uv), uvs = hasUv ? new Float32Array(total * 2) : null;
   let o = 0;
   for (const g of parts) {
     const n = g.attributes.position.count;
@@ -20,12 +46,14 @@ function mergeGeoms(list) {
     nor.set(g.attributes.normal.array.subarray(0, n * 3), o * 3);
     if (g.attributes.color) col.set(g.attributes.color.array.subarray(0, n * 3), o * 3);
     else col.fill(1, o * 3, (o + n) * 3);
+    if (hasUv) uvs.set(g.attributes.uv.array.subarray(0, n * 2), o * 2);
     o += n;
   }
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   out.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   out.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  if (hasUv) out.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
   return out;
 }
 
@@ -152,6 +180,7 @@ class Terrain {
     this.buildMesh();
     this.buildWater();
     this.scatterProps();
+    this.buildBridges();
   }
 
   generateHeights() {
@@ -171,8 +200,33 @@ class Terrain {
     }
   }
 
-  // Height exactly matching the rendered triangles
+  // Drivable height: the bridge deck where there is one, otherwise the ground
   getHeight(x, z) {
+    const h = this.groundHeight(x, z);
+    return this.bridgeGrid ? this.deckHeight(x, z, h) : h;
+  }
+
+  deckHeight(x, z, h) {
+    const segs = this.bridgeGrid.get(Math.floor(x / 8) * 4096 + Math.floor(z / 8));
+    if (!segs) return h;
+    const r = this.route, N = r.length, BW = this.bridgeHalfW;
+    for (const k of segs) {
+      const a = r[k], b = r[(k + 1) % N];
+      const abx = b.x - a.x, abz = b.z - a.z, L2 = abx * abx + abz * abz || 1;
+      let t = ((x - a.x) * abx + (z - a.z) * abz) / L2;
+      if (t < -0.02 || t > 1.02) continue;
+      t = t < 0 ? 0 : t > 1 ? 1 : t;
+      const dx = x - (a.x + abx * t), dz = z - (a.z + abz * t);
+      if (dx * dx + dz * dz < BW * BW) {
+        const deck = a.h + (b.h - a.h) * t;
+        if (deck > h) h = deck;
+      }
+    }
+    return h;
+  }
+
+  // Height exactly matching the rendered terrain triangles
+  groundHeight(x, z) {
     const fx = (x + this.half) / this.cell, fz = (z + this.half) / this.cell;
     let i = Math.floor(fx), j = Math.floor(fz);
     const s = this.seg;
@@ -246,6 +300,32 @@ class Terrain {
     if (wl !== null) hs = hs.map(h => Math.max(h, wl + 1.2));
     pts.forEach((p, i) => { p.h = hs[i]; });
     this.route = pts;
+    // bridges: wherever the trail would otherwise be a tall embankment or run through water
+    const raw = new Uint8Array(N), flag = this.bridgeFlag = new Uint8Array(N);
+    for (let i = 0; i < N; i++) {
+      const g = this.getHeight(pts[i].x, pts[i].z);
+      if (hs[i] - g > (this.map.bridgeGap || 5) || (wl !== null && g < wl + 0.2)) raw[i] = 1;
+    }
+    this.bridges = [];
+    const start = raw.indexOf(0);
+    if (start >= 0) {
+      for (let s = 0; s < N; s++) {
+        const i = (start + s) % N;
+        if (!raw[i] || raw[(i - 1 + N) % N]) continue;
+        let len = 0;
+        while (raw[(i + len) % N] && len < N) len++;
+        if (len < 5) continue;
+        const i0 = i - 2, n = len + 4;   // run onto solid ground at both ends
+        for (let k = 0; k < n; k++) flag[(i0 + k + N) % N] = 1;
+        this.bridges.push({ i0: (i0 + N) % N, n });
+      }
+    }
+    // keep it special: at most 6 bridges per map, the longest ones
+    if (this.bridges.length > 6) {
+      this.bridges.sort((a, b) => b.n - a.n).length = 6;
+      flag.fill(0);
+      for (const b of this.bridges) for (let k = 0; k < b.n; k++) flag[(b.i0 + k) % N] = 1;
+    }
     // checkpoints spaced along arc length
     const cum = [0];
     for (let i = 1; i <= N; i++) {
@@ -270,7 +350,8 @@ class Terrain {
     const roadW = 5, R = 17;
     const dist = this.roadDist = new Float32Array(vn * vn).fill(1e9);
     const target = new Float32Array(vn * vn);
-    const r = this.route, N = r.length;
+    const r = this.route, N = r.length, BF = this.bridgeFlag;
+    const onBridge = this.underBridge = new Uint8Array(vn * vn);
     for (let k = 0; k < N; k++) {
       const a = r[k], b = r[(k + 1) % N];
       const i0 = Math.max(0, Math.floor((Math.min(a.x, b.x) - R + half) / cell));
@@ -286,13 +367,16 @@ class Terrain {
           t = t < 0 ? 0 : t > 1 ? 1 : t;
           const dx = px - (a.x + abx * t), dz = pz - (a.z + abz * t);
           const d = Math.sqrt(dx * dx + dz * dz), idx = j * vn + i;
-          if (d < dist[idx]) { dist[idx] = d; target[idx] = a.h + (b.h - a.h) * t; }
+          if (d < dist[idx]) { dist[idx] = d; target[idx] = a.h + (b.h - a.h) * t; onBridge[idx] = BF[k] & BF[(k + 1) % N]; }
         }
       }
     }
     for (let i = 0; i < H.length; i++) {
       const d = dist[i];
-      if (d < R) H[i] = lerp(H[i], target[i], 1 - smoothstep(roadW, R, d));
+      if (d >= R) continue;
+      // under a bridge: leave the ground (or river) alone, only trim anything poking through the deck
+      if (onBridge[i]) { if (d < 6) H[i] = Math.min(H[i], target[i] - 1.3 * (1 - smoothstep(4, 6, d))); }
+      else H[i] = lerp(H[i], target[i], 1 - smoothstep(roadW, R, d));
     }
   }
 
@@ -303,7 +387,9 @@ class Terrain {
     const R = this.route, N = R.length, cps = this.checkpoints;
     // trail patches between the gates (not at the start)
     const spots = [0.15, 0.38, 0.62, 0.86].map((f, i) => {
-      const p = R[Math.floor(f * N) % N];
+      let pi = Math.floor(f * N) % N;
+      for (let s = 0; s < N && this.bridgeFlag[pi]; s++) pi = (pi + 1) % N;   // never under a bridge
+      const p = R[pi];
       return { x: p.x, z: p.z, r: 11 + ((this.map.seed * 7 + i * 13) % 6), depth: 0.85 };
     });
     this.mudSpots = spots;
@@ -366,7 +452,7 @@ class Terrain {
         map.color(c, h, slope, x, z, n, P, wl);
         // road surface
         const rd = this.roadDist[k];
-        if (rd < 8) {
+        if (rd < 8 && !this.underBridge[k]) {
           const w = 1 - smoothstep(3.2, 7.5, rd);
           const rv = n.noise2(x * 0.15, z * 0.15) * 0.08;
           c.lerp(P.road, w * (0.82 + rv));
@@ -446,6 +532,88 @@ class Terrain {
   }
 
   add(obj) { this.scene.add(obj); this.meshes.push(obj); }
+
+  // Plank / steel bridges along the flagged stretches of trail, plus railings you can bump into
+  buildBridges() {
+    if (!this.bridges.length) return;
+    const r = this.route, N = r.length, BW = this.bridgeHalfW = 4.2;
+    const steel = ['dunes', 'canyon', 'frost', 'moon', 'ash'].includes(this.map.id) ||
+      (this.map.random && ['dunes', 'canyon', 'frost'].includes(this.map.style));
+    const deckParts = [], frameParts = [];
+    const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(0, 0, 0, 'YXZ');
+    const sc = new THREE.Vector3(1, 1, 1), p = new THREE.Vector3();
+    const box = (list, w, h, d, x, y, z, yaw, pitch) => {
+      const g = new THREE.BoxGeometry(w, h, d);
+      e.set(pitch, yaw, 0); q.setFromEuler(e); p.set(x, y, z);
+      g.applyMatrix4(m4.compose(p, q, sc));
+      list.push(g);
+    };
+    const grid = this.bridgeGrid = new Map();
+    for (const br of this.bridges) {
+      for (let s = 0; s < br.n - 1; s++) {
+        const k = (br.i0 + s) % N, a = r[k], b = r[(k + 1) % N];
+        const dx = b.x - a.x, dz = b.z - a.z, L = Math.hypot(dx, dz), dh = b.h - a.h;
+        const yaw = Math.atan2(dx, dz), pitch = -Math.atan2(dh, L);
+        const mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2, mh = (a.h + b.h) / 2;
+        const sx = Math.cos(yaw), sz = -Math.sin(yaw);   // sideways unit vector
+        // deck planks + edge beams + hand rails
+        box(deckParts, BW * 2, 0.3, L + 0.08, mx, mh - 0.15, mz, yaw, pitch);
+        for (const sd of [-1, 1]) {
+          const ox = sx * sd * (BW - 0.1), oz = sz * sd * (BW - 0.1);
+          box(frameParts, 0.25, 0.55, L + 0.1, mx + ox, mh - 0.38, mz + oz, yaw, pitch);
+          box(frameParts, 0.12, 0.12, L + 0.1, mx + ox, mh + 1.0, mz + oz, yaw, pitch);
+          box(frameParts, 0.08, 0.08, L + 0.1, mx + ox, mh + 0.55, mz + oz, yaw, pitch);
+          // posts
+          box(frameParts, 0.16, 1.05, 0.16, a.x + ox, a.h + 0.5, a.z + oz, yaw, 0);
+          // collision along the rail, one bump circle per metre
+          const steps = Math.ceil(L);
+          for (let t = 0; t < steps; t++) {
+            const f = t / steps, y = a.h + dh * f;
+            this.addObstacle({ x: a.x + dx * f + sx * sd * (BW + 0.15), z: a.z + dz * f + sz * sd * (BW + 0.15), r: 0.3, top: y + 1.1, base: y - 0.6 });
+          }
+        }
+        // support piers where the ground drops away
+        if (s % 3 === 1) {
+          const g = this.groundHeight(a.x, a.z), wl = this.waterLevel;
+          const foot = Math.min(g, wl !== null ? wl : g) - 1;
+          const hgt = a.h - 0.5 - foot;
+          if (hgt > 0.8) {
+            for (const sd of [-1, 1]) {
+              if (steel) box(frameParts, 0.5, hgt, 0.5, a.x + sx * sd * (BW - 0.6), foot + hgt / 2, a.z + sz * sd * (BW - 0.6), yaw, 0);
+              else {
+                const cyl = new THREE.CylinderGeometry(0.28, 0.34, hgt, 8);
+                cyl.translate(a.x + sx * sd * (BW - 0.6), foot + hgt / 2, a.z + sz * sd * (BW - 0.6));
+                frameParts.push(cyl);
+              }
+            }
+            box(frameParts, BW * 2 - 0.6, 0.35, 0.35, a.x, a.h - 0.65, a.z, yaw, 0);
+            if (hgt > 4) box(frameParts, BW * 2 - 0.6, 0.25, 0.25, a.x, a.h - 0.5 - hgt * 0.5, a.z, yaw, 0);
+          }
+        }
+        // spatial lookup used by getHeight
+        const x0 = Math.floor((Math.min(a.x, b.x) - BW) / 8), x1 = Math.floor((Math.max(a.x, b.x) + BW) / 8);
+        const z0 = Math.floor((Math.min(a.z, b.z) - BW) / 8), z1 = Math.floor((Math.max(a.z, b.z) + BW) / 8);
+        for (let gx = x0; gx <= x1; gx++) for (let gz = z0; gz <= z1; gz++) {
+          const key = gx * 4096 + gz;
+          let arr = grid.get(key); if (!arr) grid.set(key, arr = []);
+          arr.push(k);
+        }
+      }
+      const end = r[(br.i0 + br.n - 1) % N], prev = r[(br.i0 + br.n - 2) % N];
+      const yaw = Math.atan2(end.x - prev.x, end.z - prev.z), sx = Math.cos(yaw), sz = -Math.sin(yaw);
+      for (const sd of [-1, 1]) box(frameParts, 0.16, 1.05, 0.16, end.x + sx * sd * (BW - 0.1), end.h + 0.5, end.z + sz * sd * (BW - 0.1), yaw, 0);
+    }
+    const tex = getDetailTextures();
+    const deckMat = new THREE.MeshStandardMaterial({ color: steel ? 0xb0aaa2 : 0xc08a58, roughness: 0.9, map: deckTexture(steel) });
+    const frameMat = new THREE.MeshStandardMaterial({ color: steel ? 0xb8452c : 0x5a3c24, roughness: steel ? 0.55 : 0.95, metalness: steel ? 0.4 : 0 });
+    for (const [parts, mat] of [[deckParts, deckMat], [frameParts, frameMat]]) {
+      const geo = mergeGeoms(parts); geo.deleteAttribute('color');
+      geo.computeBoundingSphere();
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      this.add(mesh);
+    }
+  }
 
   addObstacle(o) {
     const key = Math.floor(o.x / 16) * 4096 + Math.floor(o.z / 16);

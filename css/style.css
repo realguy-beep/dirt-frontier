@@ -236,3 +236,9 @@ kbd {
   .brand h1 { font-size: 36px; }
   .map-panel { top: 100px; }
 }
+
+/* stylised look: soft warm vignette over the 3D view (under the HUD) */
+#vignette {
+  position: fixed; inset: 0; pointer-events: none; z-index: 1;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 58%, rgba(40, 22, 8, 0.32) 100%);
+}

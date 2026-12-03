@@ -120,7 +120,7 @@ const MAPS = [
     ],
   },
   {
-    id: 'canyon', name: 'Redstone Canyon', tag: 'Sunset · Mesas · Rock',
+    id: 'canyon', bridgeGap: 9, name: 'Redstone Canyon', tag: 'Sunset · Mesas · Rock',
     desc: 'Terraced red-rock mesas glowing in the setting sun. Rocky, grippy and treacherous.',
     seed: 4321,
     thumb: 'linear-gradient(170deg,#4a3a7a 0%,#ff9a5a 44%,#c0532c 45%,#6a2a18 100%)',
@@ -282,7 +282,7 @@ function makeRandomMap(seed) {
   const propMul = 0.6 + r() * 0.7;
   return {
     ...base,
-    id: 'random', random: true, bestId: 'random_' + seed, seed,
+    id: 'random', random: true, style, bestId: 'random_' + seed, seed,
     name: 'Random World', tag: base.name + ' style · seed ' + seed,
     desc: 'Brand-new terrain generated from a random seed. Click again for another world.',
     thumb: base.thumb,

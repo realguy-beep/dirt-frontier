@@ -11,6 +11,7 @@
 </head>
 <body>
 <canvas id="game"></canvas>
+<div id="vignette" class="hidden"></div>
 
 <div id="loading" class="screen">
   <div class="load-box">
@@ -81,6 +82,10 @@
       <button data-q="high" class="on">Quality</button>
       <button data-q="low">Performance</button>
       <button data-q="min">Low-end PC</button>
+    </div>
+    <div class="seg" id="lookSeg" style="margin-top:6px">
+      <button data-look="stylised" class="on">Stylised look</button>
+      <button data-look="classic">Realistic look</button>
     </div>
   </section>
 
@@ -157,6 +162,7 @@
 <script src="js/audio.js"></script>
 <script src="js/radio.js"></script>
 <script src="js/expedition.js"></script>
+<script src="js/look.js"></script>
 <script src="js/game.js"></script>
 </body>
 </html>

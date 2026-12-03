@@ -43,6 +43,22 @@
   const sunDir = new THREE.Vector3();
 
   const particles = new ParticleSystem(scene, 3000);
+  const clouds = new Clouds(scene);
+
+  // Stylised = warm colour grade, softer brighter light, clouds, vignette, matte "toy" paint
+  function applyLook() {
+    const st = state.look === 'stylised';
+    renderer.toneMapping = st ? THREE.CustomToneMapping : THREE.ACESFilmicToneMapping;
+    $('vignette').classList.toggle('hidden', !st);
+    clouds.setEnabled(st);
+    if (terrain) applyEnvironment(MAPS[state.mapIdx]);
+    if (vehicle) toyPaint(vehicle);
+    scene.traverse(o => { if (o.material) [].concat(o.material).forEach(m => { m.needsUpdate = true; }); });
+  }
+  function toyPaint(v) {
+    const st = state.look === 'stylised', p = v.M.paint;
+    p.clearcoat = st ? 0.35 : 1; p.roughness = st ? 0.5 : 0.36; p.metalness = st ? 0.12 : 0.4;
+  }
   const audio = new GameAudio();
 
   // ---------- game state ----------
@@ -60,6 +76,7 @@
   state.upg = Object.assign({ engine: 0, tyres: 0, nitro: 0 }, store.get('upg', {}));
   function newSeed() { return 1 + Math.floor(Math.random() * 99999); }
   if (!['high', 'low', 'min'].includes(state.quality)) state.quality = 'high';
+  state.look = store.get('look', 'stylised') === 'classic' ? 'classic' : 'stylised';
   audio.muted = state.muted;
 
   let terrain = null, vehicle = null, tracks = null, weather = null, minimapImg = null, expedition = null, crate = null;
@@ -150,6 +167,13 @@
     sun.color.set(e.sunColor); sun.intensity = e.sunIntensity;
     sunDir.set(...e.sunDir).normalize();
     renderer.toneMappingExposure = e.exposure;
+    if (state.look === 'stylised') {
+      // softer, brighter fill light and a warmer sun
+      hemi.intensity *= 1.3;
+      sun.color.lerp(new THREE.Color(e.night ? 0xb0c4ff : 0xffd6a0), 0.22);
+      sun.intensity *= 0.92;
+    }
+    clouds.setTint(e.skyHorizon, !!e.night);
     if (envRT) envRT.dispose();
     envRT = pmrem.fromScene(envScene, 0, 0.1, 3000);
     scene.environment = envRT.texture;
@@ -332,6 +356,7 @@
     crate.visible = false;
     vehicle.group.add(crate);
     applyEnvIntensity(vehicle.group);
+    toyPaint(vehicle);
     scene.add(vehicle.group);
     placeAtCheckpoint(0);
     if (tracks) { tracks.last.clear(); }
@@ -391,6 +416,7 @@
     });
     document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === state.mode));
     document.querySelectorAll('#qualSeg button').forEach(b => b.classList.toggle('on', b.dataset.q === state.quality));
+    document.querySelectorAll('#lookSeg button').forEach(b => b.classList.toggle('on', b.dataset.look === state.look));
     refreshGarage();
   }
 
@@ -406,6 +432,10 @@
   document.querySelectorAll('#qualSeg button').forEach(b => b.onclick = () => {
     if (state.quality === b.dataset.q) return;
     state.quality = b.dataset.q; store.set('quality', state.quality); applyQuality(); refreshMenu(); ensureWorld();
+  });
+  document.querySelectorAll('#lookSeg button').forEach(b => b.onclick = () => {
+    if (state.look === b.dataset.look) return;
+    state.look = b.dataset.look; store.set('look', state.look); applyLook(); refreshMenu();
   });
   $('btnDrive').onclick = () => startRun();
 
@@ -844,8 +874,8 @@
       if (drag.idle > 1.5) { drag.yaw *= Math.exp(-3 * dt); drag.pitch *= Math.exp(-3 * dt); }
     }
     if (state.phase === 'menu') {
-      menuCam.angle += dt * 0.12;
-      const a = menuCam.angle + drag.yaw, d = cam.dist * 0.95;
+      if (menuCam.fixed != null) menuCam.angle = menuCam.fixed; else menuCam.angle += dt * 0.12;   // fixed: debug photo angle
+      const a = menuCam.angle + drag.yaw, d = cam.dist * 0.95 * (menuCam.zoom || 1);
       _cTmp.set(v.rpos.x + Math.sin(a) * d, v.rpos.y + cam.height * 0.55 + drag.pitch * 4, v.rpos.z + Math.cos(a) * d);
       clampCamAboveGround(_cTmp, 1.0);
       camera.position.copy(_cTmp);
@@ -1114,6 +1144,7 @@
     updateCamera(dt);
     updateArrow(dt);
     terrain.update(state.time, camera.position);
+    if (clouds.mesh.visible) clouds.update(dt);
     // spin the active checkpoint ring
     for (const o of checkpointObjs) if (o.group.visible) o.ring.rotation.z += dt * 0.6;
 
@@ -1152,10 +1183,11 @@
 
   // ---------- boot ----------
   applyQuality();
+  applyLook();
   refreshMenu();
   ensureWorld(() => { showMenu(); });
   requestAnimationFrame(t => { last = t; frame(t); });
 
   // debug hook for testing in the console
-  window.__game = { state, dynRes, radio, get expedition() { return expedition; }, addCredits, get vehicle() { return vehicle; }, get terrain() { return terrain; }, race, keys, startRun, showMenu };
+  window.__game = { state, dynRes, radio, get expedition() { return expedition; }, menuCam, addCredits, get vehicle() { return vehicle; }, get terrain() { return terrain; }, race, keys, startRun, showMenu };
 })();

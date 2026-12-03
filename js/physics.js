@@ -74,6 +74,7 @@ class Vehicle {
     this.M = makeVehicleMaterials(opts.paint ?? def.colors[0], opts.night);
     this.body = new THREE.Group();
     def.build(this.body, this.M);
+    if (def.driver) this.driver = buildDriver(this.body, def.driver, this.M);
     this.group.add(this.body);
     const cache = new Map();
     for (const w of this.wheels) {
@@ -431,7 +432,7 @@ class Vehicle {
       const cx = this.pos.x + _fwd.x * zl, cz = this.pos.z + _fwd.z * zl;
       const cy = this.pos.y + _fwd.y * zl;
       T.forEachObstacle(cx, cz, o => {
-        if (bottom > o.top) return;
+        if (bottom > o.top || (o.base !== undefined && this.pos.y + def.hull.y1 < o.base)) return;
         const dx = cx - o.x, dz = cz - o.z, R = hw + o.r, d2 = dx * dx + dz * dz;
         if (d2 >= R * R || d2 < 1e-8) return;
         const d = Math.sqrt(d2), nx = dx / d, nz = dz / d, pen = R - d;
@@ -489,6 +490,11 @@ class Vehicle {
       w.steerG.position.set(w.mount.x, w.mount.y - w.vs, w.mount.z);
       w.steerG.rotation.y = -w.steerAngle;
       w.spinG.rotation.x = w.spin % (Math.PI * 2);
+    }
+    if (this.driver) {
+      // the driver looks into the turn and works the wheel
+      this.driver.head.rotation.y += (-this.steer * 0.5 - this.driver.head.rotation.y) * k;
+      if (this.driver.wheel) this.driver.wheel.rotation.z = this.steer * 2.2;
     }
   }
 
