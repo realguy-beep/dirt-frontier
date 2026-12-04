@@ -377,13 +377,23 @@ class Terrain {
     this.sites = typeof planSites === 'function' ? planSites(this, rnd) : [];
     // try a few loop shapes; keep the one that never runs alongside itself and isn't a marathon
     let best = null, bestScore = 1e9;
-    for (let attempt = 0; attempt < 5 && bestScore > 0; attempt++) {
+    for (let attempt = 0; attempt < 8 && bestScore > 0; attempt++) {
       const pts = this.planLoop(mulberry32((this.map.trailSeed ?? this.map.seed) * 7919 + attempt * 104729 + 17), cx, cz, LIM);
       const N = pts.length, len = N * 3;
-      let close = 0;
-      for (let i = 0; i < N; i += 3) for (let j = i + 40; j < N && j < N - 40 + i; j += 3) if ((pts[j].x - pts[i].x) ** 2 + (pts[j].z - pts[i].z) ** 2 < 16 * 16) close++;
-      const score = close * 20 + Math.max(0, len - 2300) / 8 + Math.max(0, 1300 - len) / 8;
-      if (score < bestScore) { bestScore = score; best = pts; }
+      let close = 0, wet = 0, hit = 0;
+      for (let i = 0; i < N; i += 3) for (let j = i + 30; j < N && j < N - 30 + i; j += 3) if ((pts[j].x - pts[i].x) ** 2 + (pts[j].z - pts[i].z) ** 2 < 20 * 20) close++;
+      // bridges: a river crossing is fine, a long run across a lake (over ~75 m) is not
+      if (wl !== null) {
+        let run = 0;
+        for (let i = 0; i <= N; i++) {
+          if (i < N && this.groundHeight(pts[i].x, pts[i].z) < wl + 0.2) run++;
+          else { wet += Math.max(0, run - 25); run = 0; }
+        }
+      }
+      // trail points inside a landmark's footprint
+      for (const s of this.sites) if (!s.onTrail) for (const p of pts) if ((p.x - s.x) ** 2 + (p.z - s.z) ** 2 < (s.r + 7) ** 2) hit++;
+      const score = close * 20 + wet * 8 + hit * 50 + Math.max(0, len - 2300) / 8 + Math.max(0, 1300 - len) / 8;
+      if (score < bestScore) { bestScore = score; best = pts; this.trailScore = { close, wet, hit, len, attempt }; }
     }
     return best;
   }
@@ -409,13 +419,15 @@ class Terrain {
     const badAt = (x, z) => slopeAt(x, z) * 10 + (wl !== null && this.groundHeight(x, z) < wl + 1 ? 50 : 0);
     for (const w of wps) {
       let bx = w.x, bz = w.z, bs = badAt(w.x, w.z);
-      for (let t = 0; t < 14; t++) {
-        const a = rnd() * 6.283, d = 8 + rnd() * 34, x = clamp(w.x + Math.cos(a) * d, -LIM, LIM), z = clamp(w.z + Math.sin(a) * d, -LIM, LIM);
+      for (let t = 0; t < 30; t++) {
+        const a = rnd() * 6.283, d = 8 + rnd() * (t < 14 ? 34 : 80), x = clamp(w.x + Math.cos(a) * d, -LIM, LIM), z = clamp(w.z + Math.sin(a) * d, -LIM, LIM);
         const b = badAt(x, z);
         if (b < bs) { bs = b; bx = x; bz = z; }
       }
       w.x = bx; w.z = bz; w.bad = bs;
     }
+    // a waypoint that is still in the water (a lake) or on top of a landmark is dropped
+    wps = wps.filter(w => w.bad < 50 && !this.sites.some(s => (s.x - w.x) ** 2 + (s.z - w.z) ** 2 < (s.r + 30) ** 2));
     const all = wps.concat(fixed);
     all.sort((p, q) => Math.atan2(p.z - cz, p.x - cx) - Math.atan2(q.z - cz, q.x - cx));
     // start at the flattest free waypoint (the camp goes there)
@@ -427,6 +439,30 @@ class Terrain {
     // ---- A* over a coarse cost grid ----
     const G = 8, NG = this.size / G, gh = new Float32Array(NG * NG), used = new Uint8Array(NG * NG);
     for (let j = 0; j < NG; j++) for (let i = 0; i < NG; i++) gh[j * NG + i] = this.groundHeight(-this.half + (i + 0.5) * G, -this.half + (j + 0.5) * G);
+    // distance from the shore (in cells) for every wet cell: a short bridge over a creek is fine,
+    // a long one across the middle of a lake is not, so water gets dearer the further out it is
+    const shore = new Float32Array(NG * NG);
+    if (wl !== null) {
+      for (let k = 0; k < NG * NG; k++) shore[k] = gh[k] < wl + 0.6 ? 1e6 : 0;
+      for (let pass = 0; pass < 2; pass++) for (let j0 = 0; j0 < NG; j0++) for (let i0 = 0; i0 < NG; i0++) {
+        const i = pass ? NG - 1 - i0 : i0, j = pass ? NG - 1 - j0 : j0, k = j * NG + i, s = pass ? 1 : -1;
+        if (!shore[k]) continue;
+        let m = shore[k];
+        if (i + s >= 0 && i + s < NG) m = Math.min(m, shore[k + s] + 1);
+        if (j + s >= 0 && j + s < NG) m = Math.min(m, shore[k + s * NG] + 1);
+        shore[k] = m;
+      }
+    }
+    // landmark footprints the trail must keep clear of (the arch is meant to be driven through)
+    const block = new Uint8Array(NG * NG);
+    for (const s of this.sites) {
+      if (s.onTrail) continue;
+      const rr = s.via ? Math.min(s.r + 12, Math.hypot(s.via.x - s.x, s.via.z - s.z) - 8) : s.r + 10;
+      for (let j = 0; j < NG; j++) for (let i = 0; i < NG; i++) {
+        const x = -this.half + (i + 0.5) * G, z = -this.half + (j + 0.5) * G;
+        if ((x - s.x) ** 2 + (z - s.z) ** 2 < (rr + G * 0.5) ** 2) block[j * NG + i] = 1;
+      }
+    }
     const cellOf = (x, z) => clamp(Math.floor((z + this.half) / G), 0, NG - 1) * NG + clamp(Math.floor((x + this.half) / G), 0, NG - 1);
     const lava = this.map.water && this.map.water.lava;
     const g = new Float32Array(NG * NG), from = new Int32Array(NG * NG), closed = new Uint8Array(NG * NG);
@@ -451,11 +487,12 @@ class Terrain {
           const L = di && dj ? G * 1.4142 : G, grade = Math.abs(gh[nk] - gh[k]) / L;
           const x = -this.half + (ni + 0.5) * G, z = -this.half + (nj + 0.5) * G;
           let c = 1 + 28 * grade * grade + (grade > 0.2 ? (grade - 0.2) * 70 : 0);
-          if (wl !== null && gh[nk] < wl + 0.6) c += lava ? 70 : 26;
+          if (wl !== null && gh[nk] < wl + 0.6) c += (lava ? 70 : 26) + 30 * Math.max(0, shore[nk] - 1);
+          if (block[nk]) c += 400;
           if (Math.max(Math.abs(x), Math.abs(z)) > LIM) c += 30;
           if (used[nk]) {
             const da = (x - A.x) ** 2 + (z - A.z) ** 2, db = (x - B.x) ** 2 + (z - B.z) ** 2;
-            if (da > 45 * 45 && db > 45 * 45) c += 9;
+            if (da > 24 * 24 && db > 24 * 24) c += 14;
           }
           const ng = g[k] + L * c;
           if (ng < g[nk]) {
@@ -499,6 +536,36 @@ class Terrain {
     let pts = resample(poly, 3);
     for (let pass = 0; pass < 2; pass++) {
       const M = pts.length, R = 5;
+      pts = pts.map((_, i) => {
+        let sx = 0, sz = 0;
+        for (let k = -R; k <= R; k++) { const q = pts[(i + k + M) % M]; sx += q.x; sz += q.z; }
+        return { x: sx / (2 * R + 1), z: sz / (2 * R + 1), h: 0 };
+      });
+    }
+    pts = resample(pts, 3);
+    // cut hairpins: where the trail runs out and doubles back beside itself, join the two lanes at
+    // their neck so it never drives down a parallel road (or across a doubled bridge)
+    for (let guard = 0; guard < 6; guard++) {
+      const M = pts.length;
+      let cut = null;
+      for (let i = 0; i < M && !cut; i += 2) for (let s = 24; s <= 110; s += 2) {
+        const j = (i + s) % M;
+        if ((pts[j].x - pts[i].x) ** 2 + (pts[j].z - pts[i].z) ** 2 < 15 * 15) { cut = [i, s]; }
+      }
+      if (!cut) break;
+      // widen the cut to the last pair that is still close, so the whole spur goes
+      let [i, s] = cut;
+      while (s + 2 < M / 3) {
+        const j = (i + s + 2) % M, ii = (i - 1 + M) % M;
+        if ((pts[j].x - pts[ii].x) ** 2 + (pts[j].z - pts[ii].z) ** 2 < 15 * 15) { i = ii; s += 3; } else break;
+      }
+      const keep = [];
+      for (let k = 0; k < M; k++) { const d = (k - i + M) % M; if (d === 0 || d >= s) keep.push(pts[k]); }
+      pts = keep;
+    }
+    // re-smooth the joins
+    for (let pass = 0; pass < 2; pass++) {
+      const M = pts.length, R = 4;
       pts = pts.map((_, i) => {
         let sx = 0, sz = 0;
         for (let k = -R; k <= R; k++) { const q = pts[(i + k + M) % M]; sx += q.x; sz += q.z; }
