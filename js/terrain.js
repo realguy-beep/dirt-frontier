@@ -220,6 +220,7 @@ class Terrain {
     if (typeof buildLandmarks === 'function') buildLandmarks(this);
     this.scatterProps();
     this.buildBridges();
+    this.placeTrailRocks();
     this.buildHorizon();
     const G = { high: [150, 34000], low: [100, 13000] }[quality];
     if (G && map.grass && Terrain.webgl2 && typeof Grass !== 'undefined') {
@@ -318,8 +319,68 @@ class Terrain {
 
   // Drivable height: the bridge deck where there is one, otherwise the ground
   getHeight(x, z) {
-    const h = this.groundHeight(x, z);
-    return this.bridgeGrid ? this.deckHeight(x, z, h) : h;
+    let h = this.groundHeight(x, z);
+    if (this.bridgeGrid) h = this.deckHeight(x, z, h);
+    return this.rockGrid ? this.rockHeight(x, z, h) : h;
+  }
+
+  // trail rocks are part of the drivable surface: wheels climb over them (a jolt, not a wall)
+  rockHeight(x, z, h) {
+    const list = this.rockGrid.get(Math.floor(x / 8) * 4096 + Math.floor(z / 8));
+    if (!list) return h;
+    for (const r of list) {
+      const q = 1 - ((x - r.x) ** 2 + (z - r.z) ** 2) / (r.r * r.r);
+      if (q > 0) h = Math.max(h, r.y + r.h * Math.sqrt(q));
+    }
+    return h;
+  }
+
+  // rocky stretches scattered along the trail, so it can't be taken flat out everywhere
+  placeTrailRocks() {
+    const R = this.route, N = R.length, rnd = mulberry32(((this.map.trailSeed ?? this.map.seed) * 31 + 7) >>> 0);
+    const spec = this.map.props.find(p => p.kind === 'rock');
+    const base = new THREE.Color(spec ? spec.color : 0x86827a), c = new THREE.Color();
+    const near = (list, p, d) => (list || []).some(s => (s.x - p.x) ** 2 + (s.z - p.z) ** 2 < d * d);
+    const rocks = [], parts = [], grid = this.rockGrid = new Map();
+    const sections = Math.round(N / 75);
+    for (let s = 0; s < sections; s++) {
+      const ci = Math.floor(((s + 0.2 + rnd() * 0.6) / sections) * N);
+      if (ci < 30 || ci > N - 15) continue;   // keep the start line clear
+      const count = 5 + Math.floor(rnd() * 6);
+      for (let n = 0, tries = 0; n < count && tries < 40; tries++) {
+        const i = clamp(ci + Math.round((rnd() * 2 - 1) * 12), 0, N - 1), a = R[i], b = R[(i + 1) % N];
+        if (this.bridgeFlag[i]) continue;
+        const L = Math.hypot(b.x - a.x, b.z - a.z) || 1, off = (rnd() * 2 - 1) * 4.2;
+        const p = { x: a.x - (b.z - a.z) / L * off, z: a.z + (b.x - a.x) / L * off };
+        if (near(this.checkpoints, p, 22) || near(this.sites, p, 30) || near(this.mudSpots, p, 16) || near(rocks, p, 1.8)) continue;
+        const r = 0.45 + rnd() * 0.45, h = 0.2 + rnd() * 0.25 * (r / 0.9), y = this.groundHeight(p.x, p.z) - 0.04;
+        rocks.push({ x: p.x, z: p.z, r, h, y });
+        n++;
+        // mesh: a lumpy squashed ball, half buried, matching the bump the wheels feel
+        const g = new THREE.IcosahedronGeometry(1, 1), pos = g.attributes.position;
+        for (let v = 0; v < pos.count; v++) {
+          const k = 1 + this.noise.noise2(pos.getX(v) * 1.6 + p.x, pos.getZ(v) * 1.6 + p.z) * 0.12;
+          pos.setXYZ(v, pos.getX(v) * k, pos.getY(v) * k, pos.getZ(v) * k);
+        }
+        g.scale(r, h, r * (0.85 + rnd() * 0.3)).rotateY(rnd() * 6.28).translate(p.x, y, p.z);
+        c.copy(base).multiplyScalar(0.8 + rnd() * 0.35);
+        parts.push(paintGeom(g, col => col.copy(c)));
+      }
+    }
+    for (const r of rocks) {
+      const x0 = Math.floor((r.x - r.r) / 8), x1 = Math.floor((r.x + r.r) / 8), z0 = Math.floor((r.z - r.r) / 8), z1 = Math.floor((r.z + r.r) / 8);
+      for (let gx = x0; gx <= x1; gx++) for (let gz = z0; gz <= z1; gz++) {
+        const key = gx * 4096 + gz;
+        let arr = grid.get(key); if (!arr) grid.set(key, arr = []);
+        arr.push(r);
+      }
+    }
+    this.trailRocks = rocks;
+    if (!parts.length) return;
+    const geo = mergeGeoms(parts); geo.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true }));
+    mesh.castShadow = true; mesh.receiveShadow = true;
+    this.add(mesh);
   }
 
   deckHeight(x, z, h) {
