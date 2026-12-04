@@ -80,7 +80,7 @@
   state.look = store.get('look', 'stylised') === 'classic' ? 'classic' : 'stylised';
   audio.muted = state.muted;
 
-  let terrain = null, vehicle = null, tracks = null, weather = null, minimapImg = null, expedition = null, crate = null;
+  let terrain = null, vehicle = null, tracks = null, weather = null, critters = null, minimapImg = null, expedition = null, crate = null;
   const radio = new Radio(audio);
   let builtKey = '';
   const race = { next: 1, time: 0, lastCp: 0, countdown: 0, lastBeep: 0 };
@@ -264,6 +264,9 @@
         applyEnvIntensity(scene);
         tracks = new TrackMarks(scene, map.track, map.trackAlpha);
         if (map.weather) weather = new Weather(scene, map.weather);
+        if (critters) critters.dispose();
+        critters = new Critters(scene, terrain, map);
+        audio.setAmbience(ambienceFor(map));
         buildCheckpoints();
         buildExpedition(map);
         minimapImg = terrain.buildMinimap();
@@ -279,6 +282,16 @@
       loading(false);
       cb && cb();
     }, 30));
+  }
+
+  // what you hear outdoors on each kind of map
+  function ambienceFor(map) {
+    const st = map.random ? map.style : map.id;
+    if (map.env.night) return { birds: 0, crickets: 1, wind: 0.5 };
+    if (st === 'ash') return { birds: 0, crickets: 0, wind: 0.9 };
+    if (st === 'dunes' || st === 'canyon') return { birds: 0.35, crickets: 0, wind: 1 };
+    if (st === 'frost') return { birds: 0.2, crickets: 0, wind: 1 };
+    return { birds: 1, crickets: 0, wind: 0.6 };
   }
 
   function buildExpedition(map) {
@@ -560,11 +573,11 @@
     const c = gctx, W = 230, cx = 115, cy = 118, R = 92;
     c.clearRect(0, 0, W, W);
     c.beginPath(); c.arc(cx, cy, R + 16, 0, Math.PI * 2);
-    c.fillStyle = 'rgba(12,14,18,0.62)'; c.fill();
-    c.lineWidth = 1; c.strokeStyle = 'rgba(255,255,255,0.12)'; c.stroke();
+    c.fillStyle = 'rgba(255,247,232,0.88)'; c.fill();
+    c.lineWidth = 2; c.strokeStyle = 'rgba(255,255,255,0.7)'; c.stroke();
     const a0 = Math.PI * 0.75, a1 = Math.PI * 2.25, span = a1 - a0;
     c.lineCap = 'round';
-    c.lineWidth = 10; c.strokeStyle = 'rgba(255,255,255,0.1)';
+    c.lineWidth = 10; c.strokeStyle = 'rgba(120,80,40,0.14)';
     c.beginPath(); c.arc(cx, cy, R, a0, a1); c.stroke();
     c.strokeStyle = 'rgba(255,70,50,0.45)';
     c.beginPath(); c.arc(cx, cy, R, a0 + span * 0.85, a1); c.stroke();
@@ -576,21 +589,21 @@
     c.lineCap = 'butt';
     for (let i = 0; i <= 8; i++) {
       const a = a0 + (span * i) / 8;
-      c.strokeStyle = i >= 7 ? 'rgba(255,90,70,0.9)' : 'rgba(255,255,255,0.55)';
+      c.strokeStyle = i >= 7 ? 'rgba(220,80,50,0.9)' : 'rgba(90,60,30,0.5)';
       c.lineWidth = 2;
       c.beginPath();
       c.moveTo(cx + Math.cos(a) * (R - 16), cy + Math.sin(a) * (R - 16));
       c.lineTo(cx + Math.cos(a) * (R - 24), cy + Math.sin(a) * (R - 24));
       c.stroke();
     }
-    c.textAlign = 'center'; c.fillStyle = '#fff';
-    c.font = '400 52px "Russo One", sans-serif';
+    c.textAlign = 'center'; c.fillStyle = '#3d2b1c';
+    c.font = '600 52px Fredoka, "Russo One", sans-serif';
     c.fillText(String(kmh), cx, cy + 14);
-    c.font = '700 14px Rajdhani, sans-serif'; c.fillStyle = 'rgba(255,255,255,0.6)';
+    c.font = '800 13px Nunito, Rajdhani, sans-serif'; c.fillStyle = 'rgba(90,60,30,0.6)';
     c.fillText('KM/H', cx, cy + 36);
     c.fillStyle = '#ff8a1f';
     c.beginPath(); c.roundRect ? c.roundRect(cx - 17, cy + 46, 34, 28, 6) : c.rect(cx - 17, cy + 46, 34, 28); c.fill();
-    c.fillStyle = '#1a0e02'; c.font = '400 20px "Russo One", sans-serif';
+    c.fillStyle = '#fff'; c.font = '600 20px Fredoka, "Russo One", sans-serif';
     c.fillText(v.gearLabel, cx, cy + 68);
   }
 
@@ -915,7 +928,7 @@
       camera.fov = 55; camera.updateProjectionMatrix();
       return;
     }
-    camState.yaw = lerpAngle(camState.yaw, targetYaw, camState.init ? 1 - Math.exp(-3.5 * dt) : 1);
+    camState.yaw = lerpAngle(camState.yaw, targetYaw, camState.init ? 1 - Math.exp(-2.6 * dt) : 1);
     const far = mode === 1 ? 1.6 : 1;
     const dist = cam.dist * far, hgt = cam.height * far;
     const yaw = camState.yaw + drag.yaw;
@@ -925,7 +938,7 @@
     if (!camState.init) camState.pos.copy(_cTmp);
     else {
       // stiff horizontally, softer vertically (smooths bumps)
-      const kH = 1 - Math.exp(-10 * dt), kV = 1 - Math.exp(-5 * dt);
+      const kH = 1 - Math.exp(-7 * dt), kV = 1 - Math.exp(-3.5 * dt);
       camState.pos.x += (_cTmp.x - camState.pos.x) * kH;
       camState.pos.z += (_cTmp.z - camState.pos.z) * kH;
       camState.pos.y += (_cTmp.y - camState.pos.y) * kV;
@@ -933,17 +946,17 @@
     clampCamAboveGround(camState.pos, 1.0);
     camera.position.copy(camState.pos);
     _cLook.set(v.rpos.x, v.rpos.y + cam.look, v.rpos.z);
-    if (!camState.init) camState.look.copy(_cLook); else camState.look.lerp(_cLook, 1 - Math.exp(-14 * dt));
+    if (!camState.init) camState.look.copy(_cLook); else camState.look.lerp(_cLook, 1 - Math.exp(-9 * dt));
     camera.lookAt(camState.look);
     camState.init = true;
-    const fov = 62 + Math.min(16, Math.abs(v.speedFwd) * 0.3) + (v.nitroActive ? 6 : 0);
-    camera.fov += (fov - camera.fov) * Math.min(1, dt * 3);
+    const fov = 60 + Math.min(10, Math.abs(v.speedFwd) * 0.2) + (v.nitroActive ? 5 : 0);
+    camera.fov += (fov - camera.fov) * (1 - Math.exp(-2.5 * dt));
     camera.updateProjectionMatrix();
   }
 
   // ---------- per-frame gameplay ----------
   const _e1 = new THREE.Vector3(), _e2 = new THREE.Vector3();
-  const mudCol = new THREE.Color();
+  const mudCol = new THREE.Color(), smokeCol = new THREE.Color(0xd8d2c8);
   const dustCol = new THREE.Color(), sprayCol = new THREE.Color(0xdaeef8), exhaustCol = new THREE.Color(0x8a8a8a), nitroCol = new THREE.Color(0xff8a2a);
 
   function emitEffects(dt) {
@@ -1146,6 +1159,13 @@
     updateCamera(dt);
     updateArrow(dt);
     terrain.update(state.time, camera.position, vehicle.rpos);
+    critters.update(dt, state.time, camera.position);
+    // chimney and campfire smoke curling up
+    for (const sm of terrain.smokeSources) {
+      if ((sm.x - camera.position.x) ** 2 + (sm.z - camera.position.z) ** 2 > 260 * 260 || Math.random() > dt * (sm.fire ? 6 : 3)) continue;
+      particles.emit(sm.x + (Math.random() - 0.5) * 0.4, sm.y, sm.z + (Math.random() - 0.5) * 0.4, 0.25 + Math.random() * 0.2, 0.9 + Math.random() * 0.5, 0.1,
+        smokeCol, sm.fire ? 0.6 : 0.9, sm.fire ? 3.5 : 6, sm.fire ? 0.22 : 0.3, 3.2, 0);
+    }
     if (clouds.mesh.visible) clouds.update(dt);
     // spin the active checkpoint ring
     for (const o of checkpointObjs) if (o.group.visible) o.ring.rotation.z += dt * 0.6;
@@ -1165,6 +1185,7 @@
     let slip = 0;
     for (const w of vehicle.wheels) if (w.contact) slip = Math.max(slip, Math.min(1, w.slipLat * 0.08 + w.slip));
     audio.update(vehicle.rpm, vehicle.throttle, slip * Math.min(1, vehicle.speed / 4), vehicle.speed, active, vehicle.nitroActive, vehicle.def.sound);
+    audio.updateAmbience(state.phase === 'paused' ? 0.4 : 1, radio.station.id !== 'off');
 
     // HUD
     if (state.phase !== 'menu') {

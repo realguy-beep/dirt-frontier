@@ -40,6 +40,68 @@ class GameAudio {
     this.windFilter = ctx.createBiquadFilter(); this.windFilter.type = 'lowpass'; this.windFilter.frequency.value = 400;
     this.windGain = ctx.createGain(); this.windGain.gain.value = 0;
     mkNoise().connect(this.windFilter); this.windFilter.connect(this.windGain); this.windGain.connect(this.master);
+
+    // ambience bus: everything outdoors (breeze bed, birdsong, crickets) goes through one gain,
+    // so it can be faded and ducked under the radio as a group
+    this.amb = ctx.createGain(); this.amb.gain.value = 0; this.amb.connect(this.master);
+    this.bedFilter = ctx.createBiquadFilter(); this.bedFilter.type = 'lowpass'; this.bedFilter.frequency.value = 340;
+    this.bedGain = ctx.createGain(); this.bedGain.gain.value = 0;
+    mkNoise().connect(this.bedFilter); this.bedFilter.connect(this.bedGain); this.bedGain.connect(this.amb);
+    this.nextChirp = 0; this.nextCricket = 0; this.lastSong = -1;
+  }
+
+  // cfg: { birds 0..1, crickets 0..1, wind 0..1 } for the current map
+  setAmbience(cfg) { this.ambCfg = cfg; }
+
+  updateAmbience(level, duck) {
+    if (!this.ctx || !this.ambCfg) return;
+    const t = this.ctx.currentTime, c = this.ambCfg;
+    // about -5 dB while music is on, so the radio stays clear
+    this.amb.gain.setTargetAtTime(level * (duck ? 0.55 : 1), t, 0.6);
+    this.bedGain.gain.setTargetAtTime(c.wind * (0.05 + 0.035 * Math.sin(t * 0.23) * Math.sin(t * 0.071 + 1)), t, 1.2);
+    if (level <= 0) return;
+    if (c.birds > 0 && t > this.nextChirp) { this.birdSong(); this.nextChirp = t + (1.5 + Math.random() * 5) / c.birds; }
+    if (c.crickets > 0 && t > this.nextCricket) { this.cricket(); this.nextCricket = t + 0.35 + Math.random() * 1.1; }
+  }
+
+  // a short synthesised bird call, panned somewhere around you
+  birdSong() {
+    const ctx = this.ctx, t0 = ctx.currentTime + 0.02;
+    let song = Math.floor(Math.random() * 4);
+    if (song === this.lastSong) song = (song + 1) % 4;   // never the same call twice in a row
+    this.lastSong = song;
+    const base = 2300 * (0.94 + Math.random() * 0.12) * [1, 1.25, 0.85, 1.4][song];
+    const vol = 0.03 * (0.8 + Math.random() * 0.4);
+    const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    const out = ctx.createGain(); out.gain.value = vol;
+    if (pan) { pan.pan.value = Math.random() * 1.6 - 0.8; out.connect(pan); pan.connect(this.amb); } else out.connect(this.amb);
+    // note shapes: [count, length, gap, sweep]
+    const [count, len, gap, sweep] = [[3, 0.09, 0.07, 1.35], [5, 0.05, 0.04, 0.8], [2, 0.16, 0.1, 1.5], [4, 0.07, 0.05, 1.2]][song];
+    let t = t0;
+    for (let i = 0; i < count; i++) {
+      const o = ctx.createOscillator(), g = ctx.createGain(), f = base * (1 + (i % 2) * 0.12);
+      o.type = 'sine';
+      o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * sweep, t + len);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(1, t + 0.012); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+      o.connect(g); g.connect(out);
+      o.start(t); o.stop(t + len + 0.02);
+      t += len + gap * (0.8 + Math.random() * 0.4);
+    }
+  }
+
+  cricket() {
+    const ctx = this.ctx, f = 4300 + Math.random() * 500;
+    const out = ctx.createGain(); out.gain.value = 0.012;
+    const pan = ctx.createStereoPanner ? ctx.createStereoPanner() : null;
+    if (pan) { pan.pan.value = Math.random() * 1.8 - 0.9; out.connect(pan); pan.connect(this.amb); } else out.connect(this.amb);
+    let t = ctx.currentTime + 0.02;
+    for (let i = 0; i < 3; i++) {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(1, t + 0.005); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.03);
+      o.connect(g); g.connect(out); o.start(t); o.stop(t + 0.04);
+      t += 0.05;
+    }
   }
 
   setMuted(m) {

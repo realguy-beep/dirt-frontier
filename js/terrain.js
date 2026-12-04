@@ -215,6 +215,7 @@ class Terrain {
     this.placeMud();
     this.buildMesh();
     this.buildWater();
+    if (typeof buildCozyProps === 'function') buildCozyProps(this);
     this.scatterProps();
     this.buildBridges();
     this.buildHorizon();
@@ -222,12 +223,18 @@ class Terrain {
     if (G && map.grass && Terrain.webgl2 && typeof Grass !== 'undefined') {
       this.grass = new Grass(this, G[0], G[1]);
       this.add(this.grass.mesh);
+      if (map.grass.flowers) {
+        this.flowers = new Grass(this, G[0] * 0.8, Math.round(G[1] * 0.3), { flowers: map.grass.flowers, share: this.grass });
+        this.add(this.flowers.mesh);
+      }
     }
   }
 
   // Stylised = painterly ground and soft round foliage; classic = grainy ground and faceted props
   setLook(stylised) {
     this.lookU.uPaint.value = stylised ? 1 : 0;
+    this.fireBase = this.map.env.night ? 40 : 8;
+    if (this.cozyGlow) this.cozyGlow.emissiveIntensity = this.map.env.night ? 2.4 : 0.35;
     this.groundMat.normalScale.setScalar(stylised ? 0.35 : 0.9);
     for (const m of this.propMats) m.flatShading = !stylised;
   }
@@ -773,6 +780,7 @@ class Terrain {
         tries++;
         const x = (rnd() * 2 - 1) * lim, z = (rnd() * 2 - 1) * lim;
         if (this.roadDistance(x, z) < (spec.avoidRoad || 0)) continue;
+        if (this.keepOut && this.keepOut.some(k => (k.x - x) ** 2 + (k.z - z) ** 2 < k.r * k.r)) continue;
         if (spec.cluster !== undefined && n.fbm(x * 0.007 + 100, z * 0.007 - 50, 2) < spec.cluster) continue;
         const h = this.getHeight(x, z);
         if (wl !== null && h < wl + 0.8) continue;
@@ -852,6 +860,14 @@ class Terrain {
 
   update(time, camPos, carPos) {
     if (this.grass && camPos) this.grass.update(time, camPos, carPos || camPos);
+    if (this.flowers && camPos) this.flowers.update(time, camPos, carPos || camPos);
+    if (this.fire) {
+      // flickering campfire
+      const f = 1 + Math.sin(time * 13) * 0.08 + Math.sin(time * 23.7) * 0.06;
+      this.fire.outer.scale.set(1, f, 1); this.fire.inner.scale.set(1, 2 - f, 1);
+      this.fire.outer.rotation.y = time * 0.7;
+      if (this.fire.light) this.fire.light.intensity = this.fireBase * (0.85 + Math.sin(time * 17) * 0.1 + Math.sin(time * 7.3) * 0.05);
+    }
     // hide prop chunks beyond the draw distance (mostly lost in the haze anyway)
     if (camPos) {
       const lim = this.propDist + 91; // plus the chunk half-diagonal
@@ -875,5 +891,6 @@ class Terrain {
     }
     this.meshes = [];
     if (this.grass) this.grass.dispose();
+    if (this.fire && this.fire.light) { this.scene.remove(this.fire.light); this.fire.light.dispose(); }
   }
 }

@@ -70,8 +70,10 @@ class Clouds {
 // One instanced draw call. Tufts live on a fixed square that wraps around the camera, and the
 // vertex shader reads height + colour from textures of the terrain, so nothing is rebuilt as you drive.
 class Grass {
-  constructor(terrain, size, count) {
-    const t = terrain, vn = t.vn, cfg = t.map.grass, wl = t.waterLevel;
+  // opts.flowers = { density, colors: [4 hex] } makes a wildflower layer; opts.share reuses another layer's textures
+  constructor(terrain, size, count, opts = {}) {
+    const t = terrain, vn = t.vn, cfg = t.map.grass, wl = t.waterLevel, FL = opts.flowers;
+    if (opts.share) { this.hTex = opts.share.hTex; this.iTex = opts.share.iTex; this.shared = true; } else {
     // height texture (exact terrain heights, read with texelFetch + manual bilinear)
     this.hTex = new THREE.DataTexture(new Float32Array(t.heights), vn, vn, THREE.RedFormat, THREE.FloatType);
     this.hTex.minFilter = this.hTex.magFilter = THREE.NearestFilter;
@@ -102,10 +104,20 @@ class Grass {
     this.iTex.colorSpace = THREE.SRGBColorSpace;
     this.iTex.minFilter = this.iTex.magFilter = THREE.LinearFilter;
     this.iTex.generateMipmaps = false; this.iTex.needsUpdate = true;
+    }
 
     // one tuft = 7 tapered blades leaning outwards; y runs 0..1 along each blade
     const rnd = mulberry32(5), pos = [];
-    for (let b = 0; b < 7; b++) {
+    if (FL) {
+      // three little flowers: a thin stem (y < 0.86) topped by a crossed pair of petal diamonds
+      for (let f = 0; f < 3; f++) {
+        const a = f / 3 * Math.PI * 2 + rnd(), rad = 0.1 + rnd() * 0.25, cx = Math.cos(a) * rad, cz = Math.sin(a) * rad;
+        const h = 0.9 + rnd() * 0.1, r = 0.13;
+        pos.push(cx - 0.02, 0, cz, cx + 0.02, 0, cz, cx, 0.85, cz);
+        pos.push(cx - r, h, cz, cx, h, cz - r, cx + r, h, cz, cx - r, h, cz, cx + r, h, cz, cx, h, cz + r);
+        pos.push(cx - r * 0.8, h - 0.06, cz, cx + r * 0.8, h - 0.06, cz, cx, h + 0.1, cz);
+      }
+    } else for (let b = 0; b < 7; b++) {
       const a = b / 7 * Math.PI * 2 + rnd() * 0.6, rad = 0.04 + rnd() * 0.3;
       const cx = Math.cos(a) * rad, cz = Math.sin(a) * rad, h = 0.55 + rnd() * 0.45, w = 0.05 + rnd() * 0.04;
       const lean = 0.12 + rnd() * 0.28, pa = rnd() * Math.PI, px = Math.cos(pa) * w, pz = Math.sin(pa) * w;
@@ -124,13 +136,16 @@ class Grass {
       uHeight: { value: this.hTex }, uInfo: { value: this.iTex },
       uCam: { value: new THREE.Vector2() }, uCar: { value: new THREE.Vector3(0, -1e4, 0) },
       uSize: { value: size }, uHalf: { value: t.half }, uCell: { value: t.cell }, uVn: { value: vn },
-      uTime: { value: 0 }, uBladeH: { value: cfg.height || 0.7 },
+      uTime: { value: 0 }, uBladeH: { value: FL ? 0.55 : cfg.height || 0.7 },
+      uPal: { value: (FL ? FL.colors : [0, 0, 0, 0]).map(c => new THREE.Color(c)) }, uFDens: { value: FL ? FL.density : 1 },
     };
     const mat = this.material = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide });
     mat.onBeforeCompile = sh => {
       Object.assign(sh.uniforms, U);
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', `#include <common>
+          ${FL ? '#define FLOWERS' : ''}
+          uniform vec3 uPal[4]; uniform float uFDens;
           uniform sampler2D uHeight; uniform sampler2D uInfo;
           uniform vec2 uCam; uniform vec3 uCar;
           uniform float uSize, uHalf, uCell, uVn, uTime, uBladeH;
@@ -147,6 +162,10 @@ class Grass {
           vec4 info = texture2D(uInfo, (gq + 0.5) / uVn);
           float rnd = aTuft.z;
           float s = step(rnd, info.a) * (1.0 - smoothstep(0.6, 0.97, length(wp - uCam) / (uSize * 0.5)));
+          #ifdef FLOWERS
+            // flowers grow in clumps: only some 10 m cells have them
+            s *= step(0.6, fract(sin(dot(floor(wp / 10.0), vec2(12.9898, 78.233))) * 43758.5453)) * step(fract(rnd * 31.7), uFDens);
+          #endif
           // the car squashes the grass it drives over
           float press = mix(0.2, 1.0, smoothstep(1.3, 3.0, distance(wp, uCar.xz)) + step(3.0, abs(gh - uCar.y)));
           float sz = s * (0.75 + 0.5 * fract(rnd * 17.31));
@@ -157,13 +176,17 @@ class Grass {
           gp.xz += vec2(0.8, 0.45) * wv * 0.09 * hgt * hgt * sz;
           vec3 objectNormal = normalize(mix(normalize(vec3(h00 - h10, uCell, h00 - h01)), vec3(0.0, 1.0, 0.0), 0.3));
           vGCol = info.rgb * mix(0.7, 1.25, hgt) * (0.88 + 0.24 * fract(rnd * 7.77))
-                * mix(vec3(1.0), vec3(1.1, 1.06, 0.8), hgt * fract(rnd * 3.31));`)
+                * mix(vec3(1.0), vec3(1.1, 1.06, 0.8), hgt * fract(rnd * 3.31));
+          #ifdef FLOWERS
+            vGCol = hgt > 0.86 ? uPal[int(fract(rnd * 91.7) * 3.999)] * (0.9 + 0.2 * fract(rnd * 5.3)) : info.rgb * 0.8;
+          #endif`)
         .replace('#include <begin_vertex>', 'vec3 transformed = vec3(wp.x + gp.x, gh + gp.y - 0.04, wp.y + gp.z);');
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vGCol;')
         .replace('#include <color_fragment>', 'diffuseColor.rgb *= vGCol;')
         .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);');
     };
+    mat.customProgramCacheKey = () => (FL ? 'grass-flowers' : 'grass');
     this.mesh = new THREE.Mesh(geo, mat);
     this.mesh.frustumCulled = false;
     this.mesh.receiveShadow = true;
@@ -176,5 +199,5 @@ class Grass {
     U.uCar.value.copy(car);
   }
 
-  dispose() { this.hTex.dispose(); this.iTex.dispose(); }
+  dispose() { if (!this.shared) { this.hTex.dispose(); this.iTex.dispose(); } }
 }

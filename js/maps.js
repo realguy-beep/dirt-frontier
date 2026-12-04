@@ -34,15 +34,15 @@ const MAPS = [
     seed: 1337,
     thumb: 'linear-gradient(170deg,#7fb2df 0%,#cfe2ef 42%,#5c8a34 43%,#2c4a1a 100%)',
     env: {
-      skyTop: 0x2f6fbf, skyHorizon: 0xcfe2ef, skyBottom: 0x7c8f6a, sunDir: [0.5, 0.62, 0.3], sunColor: 0xfff0d8,
-      sunIntensity: 3.0, hemiSky: 0xcfe6ff, hemiGround: 0x3d4a2a, hemiIntensity: 1.0, fogDensity: 0.0024,
+      skyTop: 0x4a8acc, skyHorizon: 0xf4e4c8, skyBottom: 0x8a9a6a, sunDir: [0.6, 0.36, 0.32], sunColor: 0xffdcaa,
+      sunIntensity: 3.1, hemiSky: 0xdcebff, hemiGround: 0x4a5a30, hemiIntensity: 1.05, fogDensity: 0.0021,
       exposure: 0.9, night: false, stars: 0, envIntensity: 0.9,
     },
     water: { level: -9, color: 0x2a6e7a },
     friction: 1.0, rolling: 1.0,
     dust: 0x7a6548, track: 0x2b2218, trackAlpha: 0.45, dustAmount: 0.8,
     palette: { grassA: 0x4a8230, grassB: 0x8cae46, dirt: 0x7a5c3a, rock: 0x86827a, sand: 0xcab888, road: 0x9a7a52 },
-    grass: { density: 1, height: 0.75 },
+    grass: { density: 1, height: 0.75, flowers: { density: 0.75, colors: [0xfff6ee, 0xffd23a, 0xb08aff, 0xff86a8] } },
     height(x, z, n) {
       // big, soft rolling hills with gentler ones on top
       let h = n.fbm(x * 0.0013, z * 0.0013, 4) * 50;
@@ -85,7 +85,7 @@ const MAPS = [
     height: duneHeight,
     color: duneColor,
     props: DESERT_PROPS,
-    grass: { density: 0.24, height: 0.55, tint: 0xa89a58 },
+    grass: { density: 0.24, height: 0.55, tint: 0xa89a58, flowers: { density: 0.25, colors: [0xffd040, 0xff8a5a, 0xfff2e0, 0xd86ab0] } },
   },
   {
     id: 'frost', name: 'Frostpeak Pass', tag: 'Snow · Ice · Mountains',
@@ -134,7 +134,7 @@ const MAPS = [
     water: null,
     friction: 0.95, rolling: 1.1,
     dust: 0xc0704a, track: 0x5a2a18, trackAlpha: 0.4, dustAmount: 1.0,
-    grass: { density: 0.5, height: 0.6, tint: 0x8e9448 },
+    grass: { density: 0.5, height: 0.6, tint: 0x8e9448, flowers: { density: 0.35, colors: [0xffd040, 0xff7a50, 0xf6ecff, 0xe86ab0] } },
     palette: { redA: 0xb4532e, redB: 0xd8875a, cream: 0xe0b48a, floor: 0xc07a50, dark: 0x6e3020, road: 0x9a6040 },
     height(x, z, n) {
       const v = n.fbm(x * 0.0022, z * 0.0022, 4) * 0.5 + 0.5;
@@ -192,7 +192,7 @@ MAPS.push(
       exposure: 0.92, night: false, stars: 0, envIntensity: 0.85,
     },
     water: { level: -7, color: 0x2e6672 },
-    grass: { density: 0.9, height: 0.8 },
+    grass: { density: 0.9, height: 0.8, flowers: { density: 0.6, colors: [0xffb02a, 0xfff0d6, 0xe0602a, 0xffd860] } },
     friction: 0.9, rolling: 1.15,
     dust: 0x7a5a3a, track: 0x3a2414, trackAlpha: 0.45, dustAmount: 0.8,
     palette: { grassA: 0x8a7a32, grassB: 0xb0862e, leaf: 0xb4541e, dirt: 0x6a4a2c, rock: 0x7a7068, sand: 0xb8a07a, road: 0x7a5a3a },

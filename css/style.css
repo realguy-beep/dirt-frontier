@@ -242,3 +242,75 @@ kbd {
   position: fixed; inset: 0; pointer-events: none; z-index: 1;
   background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 58%, rgba(40, 22, 8, 0.32) 100%);
 }
+
+/* ================= cozy theme: warm paper panels, rounded friendly type ================= */
+:root {
+  --accent: #e8742a;
+  --accent2: #d98a2a;
+  --panel: rgba(255, 247, 232, 0.9);
+  --line: rgba(120, 80, 40, 0.16);
+  --text: #3d2b1c;
+  --muted: #8c735a;
+  --display: 'Fredoka', 'Nunito', system-ui, sans-serif;
+}
+html, body { font-family: 'Nunito', 'Rajdhani', system-ui, sans-serif; background: #2a2018; }
+kbd { background: rgba(120, 80, 40, 0.1); border-color: rgba(120, 80, 40, 0.25); font-family: 'Nunito', sans-serif; font-weight: 800; }
+.panel, .modal, .hud-box, .radio {
+  border-radius: 22px; border: 2px solid rgba(255, 255, 255, 0.65);
+  box-shadow: 0 12px 34px rgba(70, 40, 15, 0.28);
+}
+.screen { background: rgba(60, 38, 18, 0.35); }
+#loading { background: radial-gradient(circle at 50% 40%, #f6e8cc, #d8b585); }
+.load-box { color: #6a5440; font-weight: 700; }
+.spinner { border-color: rgba(120, 80, 40, 0.15); border-top-color: var(--accent); }
+.modal h2, .veh-name h2, .radio-st b { font-weight: 600; letter-spacing: 1px; }
+.modal button, .seg button, .map-card b, .upg b { font-weight: 800; }
+.modal button { background: rgba(120, 80, 40, 0.08); color: var(--text); border-radius: 14px; }
+.modal button:hover { background: rgba(120, 80, 40, 0.16); }
+.modal button.primary { color: #fff; }
+.modal .big { color: var(--accent); }
+.brand h1 { font-weight: 600; color: #fff8ec; text-shadow: 0 3px 0 rgba(120, 70, 30, 0.35), 0 8px 26px rgba(60, 30, 10, 0.45); letter-spacing: 1px; }
+.brand h1 b { font-weight: 600; color: #ffb35a; }
+.brand span { color: #fff6e6; letter-spacing: 3px; text-transform: none; font-size: 18px; font-weight: 800; text-shadow: 0 2px 10px rgba(60, 30, 10, 0.6); }
+.panel-label { font-weight: 800; letter-spacing: 2px; }
+.arrow { color: var(--text); background: rgba(120, 80, 40, 0.08); border-radius: 50%; }
+.arrow:hover { color: #fff; }
+.desc { color: #6a5440; font-weight: 600; }
+.stat { font-weight: 800; }
+.stat .bar { height: 8px; background: rgba(120, 80, 40, 0.12); }
+.paints button { border-color: rgba(80, 50, 20, 0.25); }
+.map-card { background: rgba(255, 255, 255, 0.5); border-radius: 16px; }
+.map-card:hover { background: rgba(255, 255, 255, 0.85); }
+.map-card.on { background: rgba(232, 116, 42, 0.14); }
+.map-card .thumb { border-radius: 12px; }
+.seg { background: rgba(120, 80, 40, 0.08); border-radius: 14px; }
+.seg button { border-radius: 11px; }
+.seg button.on { color: #fff; }
+.drive-btn {
+  border-radius: 999px; color: #fff; font-weight: 600; letter-spacing: 3px;
+  background: linear-gradient(135deg, #f6b04e, #e8742a); text-shadow: 0 2px 0 rgba(140, 60, 10, 0.35);
+  box-shadow: 0 6px 0 #b9561c, 0 14px 34px rgba(160, 80, 20, 0.4);
+}
+.drive-btn:hover { box-shadow: 0 8px 0 #b9561c, 0 18px 40px rgba(160, 80, 20, 0.5); }
+.menu-hint { color: #fff6e6; text-shadow: 0 1px 6px rgba(60, 30, 10, 0.8); }
+#modeTitle { color: var(--accent); font-weight: 800; letter-spacing: 2px; }
+#modeMain { font-weight: 600; }
+#help { color: #4a3828; }
+#hint, #nowPlaying { background: var(--panel); color: var(--text); border: 2px solid rgba(255, 255, 255, 0.65); box-shadow: 0 8px 24px rgba(70, 40, 15, 0.25); }
+.popup { font-weight: 600; text-shadow: 0 3px 0 rgba(120, 60, 20, 0.45), 0 6px 18px rgba(60, 30, 10, 0.5); }
+.popup small { color: #ffd27a; font-family: 'Nunito', sans-serif; font-weight: 800; }
+#bigText { font-weight: 600; text-shadow: 0 5px 0 rgba(140, 70, 20, 0.4), 0 10px 30px rgba(60, 30, 10, 0.5); }
+#minimap { border: 3px solid rgba(255, 247, 232, 0.95); box-shadow: 0 8px 26px rgba(70, 40, 15, 0.35); }
+#nitroBar, #tyreBar { background: rgba(255, 247, 232, 0.8); border: 2px solid rgba(255, 255, 255, 0.7); }
+#nitroBar span, #tyreBar span { font-family: 'Nunito', sans-serif; font-weight: 800; }
+.credits { color: var(--accent); }
+.upg .pips i { background: rgba(120, 80, 40, 0.15); }
+.upg button { background: rgba(232, 116, 42, 0.16); }
+.upg button:disabled { background: rgba(120, 80, 40, 0.06); }
+.radio-st small { color: var(--accent); }
+.radio-ctl button, .modal .radio-ctl button { background: rgba(120, 80, 40, 0.08); }
+.radio-tracks button, .modal .radio-tracks button { background: rgba(120, 80, 40, 0.06); }
+.radio-tracks button.on { background: rgba(232, 116, 42, 0.2); }
+.radio-add { color: var(--accent); }
+.opt { color: var(--muted); font-weight: 700; }
+.radio-ctl button, .modal .radio-ctl button { white-space: nowrap; }

@@ -38,6 +38,7 @@ Gamepads work too: RT throttle, LT brake, left stick steer, A handbrake, X nitro
   - **Expedition:** open-world deliveries. Stop inside a teal outpost ring to take a job, then haul the cargo to another outpost. Fragile cargo loses value when you crash or land hard, and arriving fast earns a bonus. Find the purple viewpoints on hilltops for extra credits.
 - **Bridges:** wooden plank bridges (steel ones in the desert, canyon, snow, moon and volcano biomes) carry the trail over rivers, lakes, lava and deep gaps. Most maps have a few; some Random Worlds have none.
 - **Look:** a soft, painterly open-world style: smooth, big rolling hills on every map (dunes, snow, canyon and volcano included), lush grass that sways in the wind and flattens under your tyres, fluffy round trees, mossy boulders, layered hazy hills on the horizon, puffy clouds and a warm colour grade. Switch to *Realistic* under Graphics for the older grainy ground and faceted trees. Grass is drawn on Quality and Performance; Low-end PC skips it.
+- **Cozy countryside:** a campfire camp at the start, cottages with smoking chimneys and windows that glow at night, wooden fences and signposts along the trail, hay bales, wildflower meadows, butterflies, bird flocks overhead and fireflies after dark. Birdsong, a soft breeze and night crickets play quietly under everything and dip when the radio is on. Warm, rounded menus and a gentler chase camera.
 - **Bogs and tyre pressure:** every map has bog patches (mud, soft sand, deep snow, clay or ash) on the trail and off-road. At normal pressure (32 psi) you sink and get stuck; hold Z to air down to about 11 psi for more grip and less sinking, then hold V to pump back up, because soft tyres handle badly and drag on hard ground.
 - **Garage:** credits from deliveries, viewpoints, races and stunts buy Engine, Tyres and Nitro upgrades (3 levels each).
 - **Radio:** Maestro FM (classical: Beethoven, Grieg, Pachelbel, Petzold, Mozart), Highway Dhaba FM (original desi truck-route music: dhol bhangra, tumbi, harmonium, bansuri, tabla), Bassline 101 (bass / EDM), Trailside Lo-Fi, and **My Music**, which plays songs or whole folders you pick from your own PC. My Music songs are saved in the browser, so they're still there next time (shuffle and remove buttons included). All built-in music is synthesised in the browser.
@@ -49,6 +50,7 @@ Gamepads work too: RT throttle, LT brake, left stick steer, A handbrake, X nitro
 - `js/maps.js`: biome definitions
 - `js/effects.js`: sky, particles, tyre tracks, snow
 - `js/look.js`: stylised colour grade, clouds and the GPU-placed grass
+- `js/cozy.js`: campsite, cottages, fences, signposts, hay bales, butterflies, birds and fireflies
 - `js/audio.js`: synthesised engine, tyre and wind sound
 - `js/radio.js`: radio stations, music synthesiser, your own songs
 - `js/expedition.js`: Expedition mode (outposts, deliveries, viewpoints)
