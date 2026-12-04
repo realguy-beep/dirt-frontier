@@ -809,7 +809,7 @@
     }
     else if (code === 'KeyX' && state.mode === 'exp') expedition.abandon();
     else if (code === 'KeyT') respawnCheckpoint();
-    else if (code === 'KeyC') { state.camMode = (state.camMode + 1) % 4; camState.init = false; popup(['Chase cam', 'Far cam', 'Hood cam', 'Cinematic cam'][state.camMode]); }
+    else if (code === 'KeyC') { state.camMode = (state.camMode + 1) % 5; camState.init = false; popup(['Chase cam', 'Far cam', 'Hood cam', 'Cinematic cam', 'Driver seat cam'][state.camMode]); }
     else if (code === 'KeyF') { $('fps').classList.toggle('hidden'); }
     else if (code === 'KeyH') { const h = $('help'); h.classList.toggle('hidden'); h.classList.remove('fade'); helpTimer = 0; }
     else if (code === 'KeyM') { state.muted = !state.muted; store.set('muted', state.muted); audio.setMuted(state.muted); $('optSound').checked = !state.muted; popup(state.muted ? 'Sound off' : 'Sound on'); }
@@ -875,6 +875,7 @@
   const camState = { init: false, yaw: 0, pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 62 };
   const menuCam = { angle: 0 };
   const _cTmp = new THREE.Vector3(), _cFwd = new THREE.Vector3(), _cQ = new THREE.Quaternion(), _cLook = new THREE.Vector3();
+  const _cEul = new THREE.Euler(), _cQ2 = new THREE.Quaternion();
   const _qFlip = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
 
   function clampCamAboveGround(p, minH) {
@@ -888,6 +889,7 @@
       drag.idle += dt;
       if (drag.idle > 1.5) { drag.yaw *= Math.exp(-3 * dt); drag.pitch *= Math.exp(-3 * dt); }
     }
+    if (v.driver) v.driver.head.visible = state.phase === 'menu' || state.camMode !== 4;
     if (state.phase === 'menu') {
       if (menuCam.fixed != null) menuCam.angle = menuCam.fixed; else menuCam.angle += dt * 0.12;   // fixed: debug photo angle
       const a = menuCam.angle + drag.yaw, d = cam.dist * 0.95 * (menuCam.zoom || 1);
@@ -907,6 +909,18 @@
     if (v.speedFwd < -6) targetYaw += Math.PI;
     if (!camState.init) { camState.yaw = targetYaw; }
     const mode = state.camMode;
+    if (mode === 4 && def.driver) { // driver's eyes: look around the cabin by dragging
+      const d = def.driver, s = d.s || 1;
+      _cTmp.set(d.x, d.y + 0.75 * s, d.z + 0.02 * s).applyQuaternion(v.rquat).add(v.rpos);
+      camera.position.copy(_cTmp);
+      _cEul.set(-0.2 - drag.pitch * 0.9, drag.yaw * 1.4, 0, 'YXZ');
+      _cQ.copy(v.rquat).multiply(_qFlip).multiply(_cQ2.setFromEuler(_cEul));
+      if (!camState.init) camera.quaternion.copy(_cQ); else camera.quaternion.slerp(_cQ, 1 - Math.exp(-16 * dt));
+      camState.init = true;
+      const fov = 74 + Math.min(10, Math.abs(v.speedFwd) * 0.15);
+      camera.fov += (fov - camera.fov) * Math.min(1, dt * 4); camera.updateProjectionMatrix();
+      return;
+    }
     if (mode === 2) { // hood
       _cTmp.set(...cam.hood).applyQuaternion(v.rquat).add(v.rpos);
       camera.position.copy(_cTmp);
@@ -1083,7 +1097,7 @@
 
   function updateArrow(dt) {
     const expT = state.mode === 'exp' && state.phase === 'playing' ? expedition.target(vehicle.pos) : null;
-    const show = ((state.mode === 'race' && (state.phase === 'playing' || state.phase === 'countdown')) || expT) && state.camMode !== 2;
+    const show = ((state.mode === 'race' && (state.phase === 'playing' || state.phase === 'countdown')) || expT) && state.camMode !== 2 && state.camMode !== 4;
     arrow.visible = !!show;
     if (!show) return;
     const v = vehicle, cp = expT || terrain.checkpoints[race.next];
@@ -1157,6 +1171,7 @@
     }
 
     updateCamera(dt);
+    if (window.__game.camHook) window.__game.camHook(camera, vehicle);   // debug photo hook
     updateArrow(dt);
     terrain.update(state.time, camera.position, vehicle.rpos);
     critters.update(dt, state.time, camera.position);
@@ -1212,5 +1227,5 @@
   requestAnimationFrame(t => { last = t; frame(t); });
 
   // debug hook for testing in the console
-  window.__game = { state, dynRes, radio, get expedition() { return expedition; }, menuCam, addCredits, get vehicle() { return vehicle; }, get terrain() { return terrain; }, race, keys, startRun, showMenu };
+  window.__game = { state, drag, camera, dynRes, radio, get expedition() { return expedition; }, menuCam, addCredits, get vehicle() { return vehicle; }, get terrain() { return terrain; }, race, keys, startRun, showMenu };
 })();

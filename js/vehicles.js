@@ -94,7 +94,7 @@ function buildDriver(g, d, M) {
   }
   let wheel = null;
   if (!d.noWheel) {
-    const tilt = new THREE.Group(); tilt.position.set(0, 0.42, 0.44); tilt.rotation.x = -0.45; root.add(tilt);
+    const tilt = new THREE.Group(); tilt.position.set(0, 0.42, 0.44); tilt.rotation.x = 0.4; root.add(tilt);
     wheel = new THREE.Group(); tilt.add(wheel);
     wheel.add(vMesh(new THREE.TorusGeometry(0.17, 0.022, 6, 20), M.dark));
     vBox(wheel, 0.3, 0.03, 0.02, M.dark, 0, 0, 0);
@@ -187,6 +187,20 @@ function vCabin(g, w, a0, a1, c1, c0, mat, bz = []) {
       vBox(g, 0.08, top - a0[1], 0.1, mat, s * x, (top + a0[1]) / 2, z);
     }
   }
+}
+// Exterior door: shut-line gaps, a chrome pull handle and a key lock (x = outer skin, zF/zB door edges)
+function vDoor(g, x, zF, zB, yTop, yBot, M, handleY) {
+  const sd = Math.sign(x), ox = x + sd * 0.004, h = yTop - yBot;
+  for (const z of [zF, zB]) vBox(g, 0.006, h, 0.012, M.dark, ox, (yTop + yBot) / 2, z);
+  vBox(g, 0.006, 0.012, zF - zB, M.dark, ox, yBot + 0.02, (zF + zB) / 2);
+  const hy = handleY ?? yTop - 0.16, hz = zB + 0.2;
+  vBox(g, 0.025, 0.035, 0.16, M.chrome, ox + sd * 0.012, hy, hz);
+  vBox(g, 0.012, 0.05, 0.2, M.dark, ox + sd * 0.002, hy, hz);
+  vCyl(g, 0.014, 0.014, 0.02, 8, M.chrome, ox + sd * 0.01, hy, hz + 0.14, 'x');
+}
+// Side wall of a hollow cabin, between z0 and z1, from yBot up to the beltline
+function vSideWall(g, x, z0, z1, yBot, yTop, mat) {
+  vBox(g, 0.06, yTop - yBot, z1 - z0, mat, x, (yTop + yBot) / 2, (z0 + z1) / 2);
 }
 function vFlare(g, x, y, z, r, mat, thick = 0.07) {
   const geo = new THREE.TorusGeometry(r, thick, 6, 18, Math.PI);
@@ -295,14 +309,26 @@ const VEHICLES = [
     cam: { dist: 7.5, height: 2.7, look: 1.0, hood: [0, 0.95, 0.8] },
     stats: { speed: 0.62, accel: 0.62, grip: 0.7, weight: 0.5 },
     driver: { x: 0.42, y: 0.15, z: -0.3, s: 0.92, hat: 'cap' },
+    cab: { w: 1.7, belt: 0.55, dashZ: 0.44, floor: -0.14, passenger: true, door: [-0.66, 0.44], mirror: [0.97, 0.27],
+      bench: { w: 1.5, y: 0.36, z: -0.98 }, cargo: [-1.62, 0.36, 1.6], trim: 'paint' },
+    under: { y: -0.37 },
     build(g, M) {
       const arches = [{ z: -1.3, r: 0.55 }, { z: 1.33, r: 0.55 }];
+      // hollow tub: bonnet, firewall, cabin floor, rear seat/cargo deck, tailgate
       vProfile(g, archProfile(-0.3, -2.0, 1.98, arches,
-        [[2.06, -0.12], [2.08, 0.34], [0.78, 0.44], [0.56, 0.5], [-1.96, 0.56], [-2.03, 0.3]]),
+        [[2.06, -0.12], [2.08, 0.34], [0.78, 0.44], [0.56, 0.5], [0.5, 0.5], [0.5, -0.2], [-0.72, -0.2], [-0.72, 0.3],
+          [-1.92, 0.3], [-1.92, 0.56], [-1.96, 0.56], [-2.03, 0.3]]),
         1.84, 0.06, M.paint);
+      for (const s of [-1, 1]) {
+        vSideWall(g, s * 0.89, -0.66, 0.5, -0.3, 0.56, M.paint);
+        vSideWall(g, s * 0.89, -1.96, -0.66, 0.28, 0.56, M.paint);
+        vDoor(g, s * 0.92, 0.42, -0.6, 0.54, -0.28, M);
+        vDoor(g, s * 0.92, -0.62, -1.42, 0.54, -0.1, M);
+        vCyl(g, 0.07, 0.07, 0.02, 14, M.dark, s * 0.925, 0.3, -1.68, 'x');   // fuel cap
+        vBox(g, 0.05, 0.05, 0.12, M.dark, s * 0.6, -0.42, 2.12);            // tow hooks
+      }
       vCabin(g, 1.86, [0.56, 0.5], [0.3, 1.08], [-1.74, 1.1], [-1.97, 0.56], M.paint, [-0.6]);
       vSlab(g, [-1.74, 1.08], [-1.96, 0.58], 1.6, 0.03, M.glass, -0.02);
-      vBox(g, 1.3, 0.22, 3.4, M.dark, 0, -0.3, 0);
       for (const s of [-1, 1]) {
         for (const a of arches) vFlare(g, s * 0.9, -0.3, a.z, a.r + 0.03, M.plastic);
         vPanel(g, [[0.4, 0.56], [0.25, 1.0], [-0.55, 1.02], [-0.55, 0.56]], s * 0.935, M.glass);
@@ -348,11 +374,18 @@ const VEHICLES = [
     cam: { dist: 10.5, height: 4.0, look: 1.6, hood: [0, 1.95, 1.05] },
     stats: { speed: 0.58, accel: 0.75, grip: 0.68, weight: 0.85 },
     driver: { x: 0.45, y: 1.15, z: -0.3, s: 0.95, hat: 'helmet' },
+    cab: { w: 1.8, belt: 1.52, dashZ: 0.65, floor: 0.92, passenger: true, bucket: true, harness: true,
+      door: [-0.69, 0.65], mirror: [1.96, 0.42], trim: 'carbon' },
+    under: { y: 0.62 },
     build(g, M) {
       vProfile(g, [[-2.3, 0.75], [2.25, 0.75], [2.38, 1.0], [2.32, 1.32], [1.0, 1.4], [0.78, 1.47],
+        [0.72, 1.47], [0.72, 0.85], [-0.76, 0.85], [-0.76, 1.47],
         [-0.82, 1.47], [-2.32, 1.45], [-2.38, 1.05]], 1.96, 0.07, M.paint);
+      for (const s of [-1, 1]) {
+        vSideWall(g, s * 0.95, -0.76, 0.72, 0.75, 1.54, M.paint);
+        vDoor(g, s * 0.98, 0.66, -0.7, 1.52, 0.8, M);
+      }
       vCabin(g, 2.06, [0.78, 1.47], [0.5, 2.06], [-0.72, 2.08], [-0.82, 1.47], M.paint);
-      vBox(g, 1.1, 0.32, 4.3, M.dark, 0, 0.55, 0);
       for (const s of [-1, 1]) {
         vPanel(g, [[0.62, 1.52], [0.45, 1.98], [-0.66, 2.0], [-0.72, 1.52]], s * 1.055, M.glass);
         for (const z of [1.6, -1.6]) {
@@ -394,13 +427,13 @@ const VEHICLES = [
     cam: { dist: 6.5, height: 2.3, look: 0.8, hood: [0.24, 1.0, -0.1] },
     stats: { speed: 0.78, accel: 0.8, grip: 0.6, weight: 0.2 },
     driver: { x: 0.24, y: 0.38, z: -0.38, s: 0.85, hat: 'helmet', noWheel: true, noSeat: true },
+    cab: { open: true, w: 0.8, belt: 0.6, dashZ: 0.5, floor: 0.3, passenger: true, bucket: true, harness: true, plate: true, trim: 'alu' },
+    under: { y: -0.28, independent: true, rearEngine: true, noTank: true, noExhaust: true },
     build(g, M) {
       vProfile(g, [[-1.55, -0.22], [1.55, -0.22], [2.0, -0.02], [1.95, 0.14], [1.0, 0.22], [0.35, 0.28], [-0.3, 0.42], [-1.55, 0.42]],
         1.1, 0.05, M.paint);
       const C = M.dark;
       for (const s of [-1, 1]) {
-        vBox(g, 0.42, 0.55, 0.1, M.seat, s * 0.24, 0.68, -0.62, -0.15);
-        vBox(g, 0.42, 0.1, 0.45, M.seat, s * 0.24, 0.47, -0.35);
         vTube(g, new V3(s * 0.5, 0.25, 0.75), new V3(s * 0.42, 1.2, 0.0), 0.045, C);
         vTube(g, new V3(s * 0.42, 1.2, 0.0), new V3(s * 0.42, 1.18, -0.85), 0.045, C);
         vTube(g, new V3(s * 0.55, 0.42, -0.95), new V3(s * 0.42, 1.18, -0.85), 0.045, C);
@@ -418,7 +451,9 @@ const VEHICLES = [
       vBox(g, 0.7, 0.4, 0.6, M.metal, 0, 0.62, -1.25);
       vBox(g, 0.55, 0.12, 0.45, M.dark, 0, 0.88, -1.25);
       const sw = vMesh(new THREE.TorusGeometry(0.16, 0.025, 6, 16), M.dark);
-      sw.position.set(0.24, 0.75, 0.12); sw.rotation.x = -0.5; g.add(sw);
+      sw.position.set(0.24, 0.74, 0.02); sw.rotation.x = 0.45; g.add(sw);
+      vBox(sw, 0.3, 0.03, 0.02, M.dark, 0, 0, 0);
+      vTube(g, new V3(0.24, 0.74, 0.02), new V3(0.24, 0.56, 0.36), 0.022, M.dark);   // steering column
       vBox(g, 0.7, 0.1, 0.12, M.dark, 0, 1.28, 0.0);
       for (const s of [-1, 1]) vCyl(g, 0.07, 0.07, 0.06, 10, M.light, s * 0.18, 1.28, 0.07, 'z');
       vSlab(g, [1.0, 0.24], [0.6, 0.55], 0.8, 0.02, M.glass, 0.03);
@@ -442,12 +477,23 @@ const VEHICLES = [
     wheelStyle: 'rally', sound: 1.15,
     cam: { dist: 6.8, height: 2.2, look: 0.7, hood: [0, 0.75, 1.0] },
     stats: { speed: 0.9, accel: 0.78, grip: 0.9, weight: 0.38 },
-    driver: { x: 0.4, y: -0.02, z: -0.4, s: 0.92, hat: 'helmet' },
+    driver: { x: 0.4, y: 0.05, z: -0.4, s: 0.92, hat: 'helmet' },
+    cab: { w: 1.6, belt: 0.47, dashZ: 0.68, floor: -0.05, passenger: true, bucket: true, harness: true,
+      door: [-0.71, 0.68], mirror: [0.8, 0.3], cage: [0.85, 0.2, -1.3, 0.35], trim: 'carbon' },
+    under: { y: -0.3, independent: true },
     build(g, M) {
       const arches = [{ z: -1.25, r: 0.45 }, { z: 1.3, r: 0.45 }];
       vProfile(g, archProfile(-0.24, -2.0, 1.98, arches,
-        [[2.08, -0.08], [2.08, 0.22], [0.95, 0.36], [0.93, 0.42], [-1.86, 0.45], [-2.02, 0.2]]),
+        [[2.08, -0.08], [2.08, 0.22], [0.95, 0.36], [0.93, 0.42], [0.75, 0.42], [0.75, -0.12], [-0.78, -0.12],
+          [-0.78, 0.26], [-1.8, 0.26], [-1.8, 0.45], [-1.86, 0.45], [-2.02, 0.2]]),
         1.74, 0.07, M.paint);
+      for (const s of [-1, 1]) {
+        vSideWall(g, s * 0.84, -0.78, 0.75, -0.24, 0.49, M.paint);
+        vSideWall(g, s * 0.84, -1.86, -0.78, 0.22, 0.49, M.paint);
+        vDoor(g, s * 0.87, 0.7, -0.5, 0.47, -0.2, M);
+        vDoor(g, s * 0.87, -0.54, -1.2, 0.47, -0.05, M);
+        vBox(g, 0.05, 0.12, 0.05, M.accent, s * 0.5, -0.3, 2.1);    // tow strap loops
+      }
       vCabin(g, 1.86, [0.93, 0.42], [0.2, 0.87], [-1.36, 0.9], [-1.87, 0.5], M.paint, [-0.52]);
       vBox(g, 1.7, 0.2, 0.06, M.paint, 0, 0.55, -1.85);
       for (const s of [-1, 1]) {
@@ -492,13 +538,19 @@ const VEHICLES = [
     cam: { dist: 13, height: 4.6, look: 1.6, hood: [0, 1.95, 2.85] },
     stats: { speed: 0.42, accel: 0.55, grip: 0.82, weight: 1.0 },
     driver: { x: 0.5, y: 1.2, z: 1.75, hat: 'cap' },
+    cab: { w: 2.04, belt: 1.5, dashZ: 2.63, gaugeLift: 0.1, floor: 0.96, passenger: true, door: [1.12, 2.63], mirror: [2.2, 2.2], trim: 'alu' },
+    under: { y: 0.55, noTank: true, railX: 0.5, noPan: true },
     build(g, M) {
-      vProfile(g, [[1.0, 0.75], [3.05, 0.75], [3.15, 1.25], [2.75, 1.45], [1.0, 1.47]], 2.2, 0.06, M.paint);
+      vProfile(g, [[1.0, 0.75], [3.05, 0.75], [3.15, 1.25], [2.75, 1.45], [2.69, 1.45], [2.69, 0.9], [1.06, 0.9], [1.06, 1.47],
+        [1.0, 1.47]], 2.2, 0.06, M.paint);
+      for (const s of [-1, 1]) {
+        vSideWall(g, s * 1.07, 1.06, 2.69, 0.75, 1.51, M.paint);
+        vDoor(g, s * 1.1, 2.6, 1.15, 1.5, 0.8, M);
+      }
       vCabin(g, 2.26, [2.75, 1.45], [2.45, 2.32], [1.0, 2.36], [1.0, 1.45], M.paint);
       vBox(g, 2.2, 0.9, 0.08, M.paint, 0, 1.9, 1.04);
       for (const s of [-1, 1]) vBox(g, 0.06, 0.9, 0.55, M.paint, s * 1.1, 1.9, 1.3);
       vSlab(g, [2.73, 1.45], [2.47, 2.22], 2.0, 0.03, M.glass, 0.075);
-      vBox(g, 1.1, 0.3, 6.0, M.dark, 0, 0.55, 0.1);
       vBox(g, 2.3, 0.55, 3.8, M.paint, 0, 1.02, -1.05);
       const cover = new THREE.CylinderGeometry(1.12, 1.12, 3.7, 20, 1, false, Math.PI / 2, Math.PI);
       cover.rotateX(Math.PI / 2);
@@ -541,7 +593,10 @@ const VEHICLES = [
     wheelStyle: 'offroad', sound: 0.62,
     cam: { dist: 13.5, height: 4.8, look: 1.8, hood: [0, 2.1, 3.0] },
     stats: { speed: 0.44, accel: 0.48, grip: 0.7, weight: 0.92 },
-    driver: { x: -0.5, y: 1.25, z: 2.0, hat: 'turban' },
+    driver: { x: -0.5, y: 1.25, z: 1.88, hat: 'turban' },
+    cab: { w: 2.04, belt: 1.55, dashZ: 2.65, gaugeLift: 0.1, floor: 0.92, passenger: true, door: [1.48, 2.65], mirror: [2.38, 2.45],
+      garland: [2.48, 2.52, 1.7], trim: 'wood' },
+    under: { y: 0.5, noTank: true, railX: 0.5, noPan: true },
     build(g, M) {
       M.wood = new THREE.MeshStandardMaterial({ color: 0x8a5a30, roughness: 0.9 });
       M.tarp = new THREE.MeshStandardMaterial({ color: 0x2a5aa8, roughness: 0.95 });
@@ -550,12 +605,16 @@ const VEHICLES = [
       M.yellow = new THREE.MeshStandardMaterial({ color: 0xf6c81e, roughness: 0.5 });
       M.art = new THREE.MeshStandardMaterial({ map: lorryArt(), roughness: 0.6 });
       // cab with a short nose
-      vProfile(g, [[1.35, 0.62], [3.25, 0.62], [3.32, 1.4], [2.78, 1.5], [1.35, 1.52]], 2.2, 0.07, M.paint);
+      vProfile(g, [[1.35, 0.62], [3.25, 0.62], [3.32, 1.4], [2.78, 1.5], [2.72, 1.5], [2.72, 0.85], [1.41, 0.85], [1.41, 1.52],
+        [1.35, 1.52]], 2.2, 0.07, M.paint);
+      for (const s of [-1, 1]) {
+        vSideWall(g, s * 1.07, 1.41, 2.72, 0.62, 1.57, M.paint);
+        vDoor(g, s * 1.1, 2.62, 1.5, 1.55, 0.7, M, 1.42);
+      }
       vCabin(g, 2.26, [2.78, 1.5], [2.6, 2.56], [1.35, 2.6], [1.35, 1.5], M.paint);
       vBox(g, 2.2, 1.06, 0.08, M.paint, 0, 2.05, 1.38);
       for (const s of [-1, 1]) vBox(g, 0.06, 1.06, 0.2, M.paint, s * 1.1, 2.05, 1.45);
       vSlab(g, [2.76, 1.52], [2.6, 2.48], 1.95, 0.03, M.glass, 0.08);
-      vBox(g, 1.1, 0.28, 6.4, M.dark, 0, 0.5, 0.05);
       for (const s of [-1, 1]) {
         vPanel(g, [[2.55, 1.55], [2.45, 2.42], [1.55, 2.44], [1.55, 1.55]], s * 1.105, M.glass);
         vFlare(g, s * 1.0, 0.62, 2.3, 0.62, M.dark, 0.08);
@@ -622,18 +681,32 @@ const VEHICLES = [
     cam: { dist: 6.8, height: 2.5, look: 0.9, hood: [0, 0.95, 0.75] },
     stats: { speed: 0.55, accel: 0.62, grip: 0.74, weight: 0.3 },
     driver: { x: 0.0, y: 0.47, z: -0.2, s: 0.92, hat: 'none' },
+    cab: { open: true, podCenter: true, w: 0.9, belt: 0.62, dashZ: 0.55, floor: 0.05, trim: 'paint' },
+    under: { y: -0.3, independent: true, noTank: true },
     build(g, M) {
-      // rounded tub
-      const tub = vMesh(new THREE.SphereGeometry(1, 24, 14), M.paint);
+      // rounded tub, open on top so the little cockpit shows under the bubble
+      const OPEN = Math.PI * 0.32;
+      const tubGeo = new THREE.SphereGeometry(1, 28, 14, 0, Math.PI * 2, OPEN, Math.PI - OPEN);
+      const tub = vMesh(tubGeo, M.paint);
       tub.scale.set(0.92, 0.5, 1.6); tub.position.y = 0.22; g.add(tub);
+      M.shell = new THREE.MeshStandardMaterial({ color: 0xe9dcc4, roughness: 0.8, side: THREE.BackSide });
+      const inner = vMesh(tubGeo, M.shell); inner.scale.set(0.9, 0.48, 1.58); inner.position.y = 0.22; g.add(inner);
+      const rimY = 0.22 + Math.cos(OPEN) * 0.5;
+      // deck ring between the tub lip and the bubble
+      const ring = new THREE.Shape(); ring.absellipse(0, 0, 0.92 * Math.sin(OPEN) + 0.02, 1.6 * Math.sin(OPEN) + 0.02, 0, Math.PI * 2);
+      const hole = new THREE.Path(); hole.absellipse(0, 0.15, 0.76, 0.92, 0, Math.PI * 2, true); ring.holes.push(hole);
+      const deck = vMesh(new THREE.ShapeGeometry(ring, 32).rotateX(-Math.PI / 2), M.paint);
+      deck.position.y = rimY; g.add(deck);
+      const floorG = new THREE.CircleGeometry(1, 24).rotateX(-Math.PI / 2);
+      const floor = vMesh(floorG, M.dark); floor.scale.set(0.8, 1, 1.4); floor.position.y = 0.05; g.add(floor);
       const band = vMesh(new THREE.TorusGeometry(1, 0.05, 6, 40), M.accent);
       band.rotation.x = Math.PI / 2; band.scale.set(0.94, 1.62, 1); band.position.y = 0.3; g.add(band);
       vBox(g, 1.2, 0.2, 2.4, M.dark, 0, -0.18, 0);
       // glass bubble
       const dome = vMesh(new THREE.SphereGeometry(0.82, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), M.glass);
-      dome.scale.set(0.95, 0.88, 1.15); dome.position.set(0, 0.64, -0.15); dome.castShadow = false; g.add(dome);
+      dome.scale.set(0.95, 1.06, 1.15); dome.position.set(0, rimY, -0.15); dome.castShadow = false; g.add(dome);
       const rim = vMesh(new THREE.TorusGeometry(0.82, 0.04, 6, 32), M.dark);
-      rim.rotation.x = Math.PI / 2; rim.scale.set(0.95, 1.15, 1); rim.position.set(0, 0.64, -0.15); g.add(rim);
+      rim.rotation.x = Math.PI / 2; rim.scale.set(0.95, 1.15, 1); rim.position.set(0, rimY, -0.15); g.add(rim);
       for (const s of [-1, 1]) {
         for (const z of [1.08, -1.05]) vFlare(g, s * 0.92, -0.02, z, 0.6, M.paint, 0.1);
         // big round "eye" headlights

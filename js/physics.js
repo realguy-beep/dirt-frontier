@@ -74,13 +74,17 @@ class Vehicle {
     this.M = makeVehicleMaterials(opts.paint ?? def.colors[0], opts.night);
     this.body = new THREE.Group();
     def.build(this.body, this.M);
-    if (def.driver) this.driver = buildDriver(this.body, def.driver, this.M);
+    this.interior = def.cab ? buildInterior(this.body, def, this.M, opts.night) : null;
+    if (def.driver) this.driver = buildDriver(this.body, def.cab && !def.driver.noSeat ? { ...def.driver, noSeat: true } : def.driver, this.M);
+    // merge every static body part into one mesh per material (the head and steering wheel still move)
+    if (this.driver) { this.driver.head.userData.keep = true; if (this.driver.wheel) this.driver.wheel.parent.userData.keep = true; }
+    bakeStatic(this.body);
     this.group.add(this.body);
     const cache = new Map();
     for (const w of this.wheels) {
       const key = w.r + '_' + w.width;
       let proto = cache.get(key);
-      if (!proto) { proto = buildWheel(w.def, def.wheelStyle, this.M); cache.set(key, proto); }
+      if (!proto) { proto = buildWheel(w.def, def.wheelStyle, this.M); bakeStatic(proto); cache.set(key, proto); }
       const model = proto.parent ? proto.clone() : proto;
       const steerG = new THREE.Group(), spinG = new THREE.Group(), flip = new THREE.Group();
       flip.add(model);
@@ -90,6 +94,7 @@ class Vehicle {
       this.group.add(steerG);
       w.steerG = steerG; w.spinG = spinG;
     }
+    buildUnderside(this);
     if (opts.night) {
       this.headlights = [];
       const front = def.hull.z1;
@@ -495,6 +500,15 @@ class Vehicle {
       // the driver looks into the turn and works the wheel
       this.driver.head.rotation.y += (-this.steer * 0.5 - this.driver.head.rotation.y) * k;
       if (this.driver.wheel) this.driver.wheel.rotation.z = this.steer * 2.2;
+    }
+    if (this.updateUnder) this.updateUnder();
+    if (this.interior) {
+      // speedo and tacho needles sweep 240 degrees, with a touch of lag
+      for (const n of this.interior.needles) {
+        const v = n.kind === 'speed' ? Math.abs(this.speedFwd) / (this.def.engine.top * 1.1) : this.rpm;
+        const target = -2.094 + clamp(v, 0, 1) * 4.19;
+        n.pivot.rotation.z += (target - n.pivot.rotation.z) * k;
+      }
     }
   }
 

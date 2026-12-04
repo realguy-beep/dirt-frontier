@@ -19,7 +19,7 @@ If it runs slowly: pick **Performance** (or **Low-end PC** for older laptops / I
 | In the air: W/S, A/D, Q/E | Flip, spin, barrel roll |
 | R | Flip upright |
 | T | Back to checkpoint |
-| C | Change camera (chase / far / hood / cinematic) |
+| C | Change camera (chase / far / hood / cinematic / driver seat; drag to look around the cabin) |
 | M | Mute · Esc: pause · H: hide help · F: FPS counter |
 | Z (hold) | Let air out of the tyres (for mud, sand, snow bogs) |
 | V (hold) | Pump the tyres back up |
@@ -39,6 +39,7 @@ Gamepads work too: RT throttle, LT brake, left stick steer, A handbrake, X nitro
 - **Bridges:** wooden plank bridges (steel ones in the desert, canyon, snow, moon and volcano biomes) carry the trail over rivers, lakes, lava and deep gaps. Most maps have a few; some Random Worlds have none.
 - **Look:** a soft, painterly open-world style: smooth, big rolling hills on every map (dunes, snow, canyon and volcano included), lush grass that sways in the wind and flattens under your tyres, fluffy round trees, mossy boulders, layered hazy hills on the horizon, puffy clouds and a warm colour grade. Switch to *Realistic* under Graphics for the older grainy ground and faceted trees. Grass is drawn on Quality and Performance; Low-end PC skips it.
 - **Cozy countryside:** a campfire camp at the start, cottages with smoking chimneys and windows that glow at night, wooden fences and signposts along the trail, hay bales, wildflower meadows, butterflies, bird flocks overhead and fireflies after dark. Birdsong, a soft breeze and night crickets play quietly under everything and dip when the radio is on. Warm, rounded menus and a gentler chase camera.
+- **Detailed cars, inside and under:** every vehicle has a real cabin: dashboard with backlit speedo and rev counter whose needles move, warning lamps, radio screen, air vents, glovebox and grab handle, a centre console with gear stick, 4WD lever, handbrake and cup holders, padded seats with headrests, seat belts or race harnesses, door cards, pedals, a rear-view mirror, a roll cage in the rally car, camping gear in the back of the Trailhawk and a marigold garland in the lorry. Underneath: frame rails, oil sump, gearbox, transfer case, skid plate, fuel tank, exhaust and muffler, plus axles, diffs, coil springs, shocks, tie rods and driveshafts that move with the suspension. Door shut lines, handles, fuel caps and tow hooks outside. Press C until "Driver seat cam" to sit inside.
 - **Bogs and tyre pressure:** every map has bog patches (mud, soft sand, deep snow, clay or ash) on the trail and off-road. At normal pressure (32 psi) you sink and get stuck; hold Z to air down to about 11 psi for more grip and less sinking, then hold V to pump back up, because soft tyres handle badly and drag on hard ground.
 - **Garage:** credits from deliveries, viewpoints, races and stunts buy Engine, Tyres and Nitro upgrades (3 levels each).
 - **Radio:** Maestro FM (classical: Beethoven, Grieg, Pachelbel, Petzold, Mozart), Highway Dhaba FM (original desi truck-route music: dhol bhangra, tumbi, harmonium, bansuri, tabla), Bassline 101 (bass / EDM), Trailside Lo-Fi, and **My Music**, which plays songs or whole folders you pick from your own PC. My Music songs are saved in the browser, so they're still there next time (shuffle and remove buttons included). All built-in music is synthesised in the browser.
@@ -50,6 +51,7 @@ Gamepads work too: RT throttle, LT brake, left stick steer, A handbrake, X nitro
 - `js/maps.js`: biome definitions
 - `js/effects.js`: sky, particles, tyre tracks, snow
 - `js/look.js`: stylised colour grade, clouds and the GPU-placed grass
+- `js/interior.js`: cabin kit (dash, gauges, console, seats, belts, cage, cargo) and the moving underside
 - `js/cozy.js`: campsite, cottages, fences, signposts, hay bales, butterflies, birds and fireflies
 - `js/audio.js`: synthesised engine, tyre and wind sound
 - `js/radio.js`: radio stations, music synthesiser, your own songs
