@@ -342,18 +342,18 @@ class Terrain {
     const base = new THREE.Color(spec ? spec.color : 0x86827a), c = new THREE.Color();
     const near = (list, p, d) => (list || []).some(s => (s.x - p.x) ** 2 + (s.z - p.z) ** 2 < d * d);
     const rocks = [], parts = [], grid = this.rockGrid = new Map();
-    const sections = Math.round(N / 75);
+    const sections = Math.round(N / 50);
     for (let s = 0; s < sections; s++) {
       const ci = Math.floor(((s + 0.2 + rnd() * 0.6) / sections) * N);
       if (ci < 30 || ci > N - 15) continue;   // keep the start line clear
-      const count = 5 + Math.floor(rnd() * 6);
+      const count = 6 + Math.floor(rnd() * 7);
       for (let n = 0, tries = 0; n < count && tries < 40; tries++) {
         const i = clamp(ci + Math.round((rnd() * 2 - 1) * 12), 0, N - 1), a = R[i], b = R[(i + 1) % N];
         if (this.bridgeFlag[i]) continue;
         const L = Math.hypot(b.x - a.x, b.z - a.z) || 1, off = (rnd() * 2 - 1) * 4.2;
         const p = { x: a.x - (b.z - a.z) / L * off, z: a.z + (b.x - a.x) / L * off };
-        if (near(this.checkpoints, p, 22) || near(this.sites, p, 30) || near(this.mudSpots, p, 16) || near(rocks, p, 1.8)) continue;
-        const r = 0.45 + rnd() * 0.45, h = 0.2 + rnd() * 0.25 * (r / 0.9), y = this.groundHeight(p.x, p.z) - 0.04;
+        if (near(this.checkpoints, p, 22) || near(this.sites, p, 30) || near(this.mudSpots, p, 16) || near(rocks, p, 2.4)) continue;
+        const r = 0.6 + rnd() * 0.6, h = 0.28 + rnd() * 0.32 * (r / 1.2), y = this.groundHeight(p.x, p.z) - 0.04;
         rocks.push({ x: p.x, z: p.z, r, h, y });
         n++;
         // mesh: a lumpy squashed ball, half buried, matching the bump the wheels feel
