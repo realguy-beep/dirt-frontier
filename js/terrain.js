@@ -212,10 +212,12 @@ class Terrain {
     this.generateHeights();
     this.generateRoute();
     this.carveRoad();
+    if (typeof shapeSites === 'function') shapeSites(this);
     this.placeMud();
     this.buildMesh();
     this.buildWater();
     if (typeof buildCozyProps === 'function') buildCozyProps(this);
+    if (typeof buildLandmarks === 'function') buildLandmarks(this);
     this.scatterProps();
     this.buildBridges();
     this.buildHorizon();
@@ -362,27 +364,152 @@ class Terrain {
     return out.set(hl - hr, 2 * e, hd - hu).normalize();
   }
 
-  generateRoute() {
-    const n = this.noise, K = 12, ctrl = [];
-    const phase = this.rand() * Math.PI * 2;
-    for (let k = 0; k < K; k++) {
-      const a = phase + (k / K) * Math.PI * 2;
-      const r = 255 + n.noise2(k * 0.9 + 5.3, 2.1) * 85;
-      ctrl.push([Math.cos(a) * r, Math.sin(a) * r]);
+  // ---- Trail planning ----
+  // A loop through random waypoints and the map's landmarks, around an off-centre point and with a
+  // lumpy, uneven shape. Each leg is found with A* on an 8 m grid whose cost prefers gentle grades,
+  // stays out of water and away from the trail already laid, so the path follows the contours like
+  // a real track. The result is smoothed (Chaikin + moving average) and resampled every 3 m.
+  planTrail() {
+    const rnd = this.trailRand = mulberry32(((this.map.trailSeed ?? this.map.seed) * 2654435761) >>> 0);
+    const LIM = 345, wl = this.waterLevel;
+    const cx = (rnd() * 2 - 1) * 95, cz = (rnd() * 2 - 1) * 95;
+    this.trailCenter = { x: cx, z: cz };
+    this.sites = typeof planSites === 'function' ? planSites(this, rnd) : [];
+    // try a few loop shapes; keep the one that never runs alongside itself and isn't a marathon
+    let best = null, bestScore = 1e9;
+    for (let attempt = 0; attempt < 5 && bestScore > 0; attempt++) {
+      const pts = this.planLoop(mulberry32((this.map.trailSeed ?? this.map.seed) * 7919 + attempt * 104729 + 17), cx, cz, LIM);
+      const N = pts.length, len = N * 3;
+      let close = 0;
+      for (let i = 0; i < N; i += 3) for (let j = i + 40; j < N && j < N - 40 + i; j += 3) if ((pts[j].x - pts[i].x) ** 2 + (pts[j].z - pts[i].z) ** 2 < 16 * 16) close++;
+      const score = close * 20 + Math.max(0, len - 2300) / 8 + Math.max(0, 1300 - len) / 8;
+      if (score < bestScore) { bestScore = score; best = pts; }
     }
-    const pts = [];
-    const cr = (p0, p1, p2, p3, t) => {
-      const t2 = t * t, t3 = t2 * t;
-      return 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
-    };
+    return best;
+  }
+
+  planLoop(rnd, cx, cz, LIM) {
+    const wl = this.waterLevel;
+    const fixed = this.sites.filter(s => s.via).map(s => ({ x: s.via.x, z: s.via.z, fixed: true }));
+    // random waypoints on a lobed loop shape
+    const K = 7 + Math.floor(rnd() * 4), a0 = rnd() * Math.PI * 2;
+    const base = 195 + rnd() * 85, lobes = 2 + Math.floor(rnd() * 3), lobeAmp = 0.18 + rnd() * 0.3, lobePh = rnd() * 6.283;
+    const squash = 0.7 + rnd() * 0.3, tilt = rnd() * Math.PI;
+    let wps = [];
     for (let k = 0; k < K; k++) {
-      const p0 = ctrl[(k - 1 + K) % K], p1 = ctrl[k], p2 = ctrl[(k + 1) % K], p3 = ctrl[(k + 2) % K];
-      const steps = Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / 3);
-      for (let s = 0; s < steps; s++) {
-        const t = s / steps;
-        pts.push({ x: cr(p0[0], p1[0], p2[0], p3[0], t), z: cr(p0[1], p1[1], p2[1], p3[1], t), h: 0 });
+      const a = a0 + (k + (rnd() - 0.5) * 0.55) / K * Math.PI * 2;
+      const r = base * (1 + lobeAmp * Math.sin(lobes * a + lobePh)) * (0.82 + rnd() * 0.36);
+      let ux = Math.cos(a) * r, uz = Math.sin(a) * r * squash;
+      const x = cx + ux * Math.cos(tilt) - uz * Math.sin(tilt), z = cz + ux * Math.sin(tilt) + uz * Math.cos(tilt);
+      wps.push({ x: clamp(x, -LIM, LIM), z: clamp(z, -LIM, LIM) });
+    }
+    wps = wps.filter(w => !fixed.some(f => (f.x - w.x) ** 2 + (f.z - w.z) ** 2 < 85 * 85));
+    // nudge each free waypoint onto the flattest dry ground nearby
+    const slopeAt = (x, z) => { const e = 4; return Math.hypot(this.groundHeight(x + e, z) - this.groundHeight(x - e, z), this.groundHeight(x, z + e) - this.groundHeight(x, z - e)) / (2 * e); };
+    const badAt = (x, z) => slopeAt(x, z) * 10 + (wl !== null && this.groundHeight(x, z) < wl + 1 ? 50 : 0);
+    for (const w of wps) {
+      let bx = w.x, bz = w.z, bs = badAt(w.x, w.z);
+      for (let t = 0; t < 14; t++) {
+        const a = rnd() * 6.283, d = 8 + rnd() * 34, x = clamp(w.x + Math.cos(a) * d, -LIM, LIM), z = clamp(w.z + Math.sin(a) * d, -LIM, LIM);
+        const b = badAt(x, z);
+        if (b < bs) { bs = b; bx = x; bz = z; }
       }
+      w.x = bx; w.z = bz; w.bad = bs;
     }
+    const all = wps.concat(fixed);
+    all.sort((p, q) => Math.atan2(p.z - cz, p.x - cx) - Math.atan2(q.z - cz, q.x - cx));
+    // start at the flattest free waypoint (the camp goes there)
+    let si = 0, sb = 1e9;
+    all.forEach((w, i) => { if (!w.fixed && w.bad < sb) { sb = w.bad; si = i; } });
+    const order = all.slice(si).concat(all.slice(0, si));
+    if (rnd() < 0.5) order.splice(1, order.length - 1, ...order.slice(1).reverse());   // clockwise or not
+
+    // ---- A* over a coarse cost grid ----
+    const G = 8, NG = this.size / G, gh = new Float32Array(NG * NG), used = new Uint8Array(NG * NG);
+    for (let j = 0; j < NG; j++) for (let i = 0; i < NG; i++) gh[j * NG + i] = this.groundHeight(-this.half + (i + 0.5) * G, -this.half + (j + 0.5) * G);
+    const cellOf = (x, z) => clamp(Math.floor((z + this.half) / G), 0, NG - 1) * NG + clamp(Math.floor((x + this.half) / G), 0, NG - 1);
+    const lava = this.map.water && this.map.water.lava;
+    const g = new Float32Array(NG * NG), from = new Int32Array(NG * NG), closed = new Uint8Array(NG * NG);
+    const heap = [], push = (k, f) => { heap.push([f, k]); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+    const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
+    const DIRS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+    const leg = (A, B) => {
+      const s0 = cellOf(A.x, A.z), t0 = cellOf(B.x, B.z), ti = t0 % NG, tj = (t0 / NG) | 0;
+      g.fill(1e30); closed.fill(0); heap.length = 0;
+      g[s0] = 0; from[s0] = -1; push(s0, 0);
+      while (heap.length) {
+        const [, k] = pop();
+        if (closed[k]) continue;
+        closed[k] = 1;
+        if (k === t0) break;
+        const i = k % NG, j = (k / NG) | 0;
+        for (const [di, dj] of DIRS) {
+          const ni = i + di, nj = j + dj;
+          if (ni < 2 || nj < 2 || ni >= NG - 2 || nj >= NG - 2) continue;
+          const nk = nj * NG + ni;
+          if (closed[nk]) continue;
+          const L = di && dj ? G * 1.4142 : G, grade = Math.abs(gh[nk] - gh[k]) / L;
+          const x = -this.half + (ni + 0.5) * G, z = -this.half + (nj + 0.5) * G;
+          let c = 1 + 28 * grade * grade + (grade > 0.2 ? (grade - 0.2) * 70 : 0);
+          if (wl !== null && gh[nk] < wl + 0.6) c += lava ? 70 : 26;
+          if (Math.max(Math.abs(x), Math.abs(z)) > LIM) c += 30;
+          if (used[nk]) {
+            const da = (x - A.x) ** 2 + (z - A.z) ** 2, db = (x - B.x) ** 2 + (z - B.z) ** 2;
+            if (da > 45 * 45 && db > 45 * 45) c += 9;
+          }
+          const ng = g[k] + L * c;
+          if (ng < g[nk]) {
+            g[nk] = ng; from[nk] = k;
+            const hi = Math.abs(ni - ti), hj = Math.abs(nj - tj);
+            push(nk, ng + G * (Math.max(hi, hj) + 0.4142 * Math.min(hi, hj)));
+          }
+        }
+      }
+      const cells = [];
+      for (let k = t0; k !== -1 && cells.length < NG * NG; k = from[k]) cells.push(k);
+      cells.reverse();
+      const out = [{ x: A.x, z: A.z }];
+      for (let c = 1; c < cells.length - 1; c++) out.push({ x: -this.half + (cells[c] % NG + 0.5) * G, z: -this.half + (((cells[c] / NG) | 0) + 0.5) * G });
+      // mark the corridor as used so later legs keep their distance
+      for (const k of cells) { const i = k % NG, j = (k / NG) | 0; for (let b = -2; b <= 2; b++) for (let a = -2; a <= 2; a++) { const ii = i + a, jj = j + b; if (ii >= 0 && jj >= 0 && ii < NG && jj < NG) used[jj * NG + ii] = 1; } }
+      return out;
+    };
+    let poly = [];
+    for (let k = 0; k < order.length; k++) poly = poly.concat(leg(order[k], order[(k + 1) % order.length]));
+    // ---- smooth: Chaikin corner cutting, resample every 3 m, then a moving average ----
+    for (let it = 0; it < 3; it++) {
+      const q = [], M = poly.length;
+      for (let i = 0; i < M; i++) {
+        const a = poly[i], b = poly[(i + 1) % M];
+        q.push({ x: a.x * 0.75 + b.x * 0.25, z: a.z * 0.75 + b.z * 0.25 }, { x: a.x * 0.25 + b.x * 0.75, z: a.z * 0.25 + b.z * 0.75 });
+      }
+      poly = q;
+    }
+    const resample = (src, step) => {
+      const out = [], M = src.length;
+      let carry = 0;
+      for (let i = 0; i < M; i++) {
+        const a = src[i], b = src[(i + 1) % M], L = Math.hypot(b.x - a.x, b.z - a.z);
+        let t = carry;
+        while (t < L) { out.push({ x: a.x + (b.x - a.x) * t / L, z: a.z + (b.z - a.z) * t / L, h: 0 }); t += step; }
+        carry = t - L;
+      }
+      return out;
+    };
+    let pts = resample(poly, 3);
+    for (let pass = 0; pass < 2; pass++) {
+      const M = pts.length, R = 5;
+      pts = pts.map((_, i) => {
+        let sx = 0, sz = 0;
+        for (let k = -R; k <= R; k++) { const q = pts[(i + k + M) % M]; sx += q.x; sz += q.z; }
+        return { x: sx / (2 * R + 1), z: sz / (2 * R + 1), h: 0 };
+      });
+    }
+    return resample(pts, 3);
+  }
+
+  generateRoute() {
+    const pts = this.planTrail();
     const N = pts.length, wl = this.waterLevel;
     let hs = pts.map(p => this.getHeight(p.x, p.z));
     if (wl !== null) hs = hs.map(h => Math.max(h, wl + 1.2));
@@ -502,7 +629,8 @@ class Terrain {
     // trail patches between the gates (not at the start)
     const spots = [0.15, 0.38, 0.62, 0.86].map((f, i) => {
       let pi = Math.floor(f * N) % N;
-      for (let s = 0; s < N && this.bridgeFlag[pi]; s++) pi = (pi + 1) % N;   // never under a bridge
+      const nearSite = k => (this.sites || []).some(s => (s.x - R[k].x) ** 2 + (s.z - R[k].z) ** 2 < 40 * 40);
+      for (let s = 0; s < N && (this.bridgeFlag[pi] || nearSite(pi)); s++) pi = (pi + 1) % N;   // never under a bridge or at a landmark
       const p = R[pi];
       return { x: p.x, z: p.z, r: 11 + ((this.map.seed * 7 + i * 13) % 6), depth: 0.85 };
     });
@@ -848,13 +976,22 @@ class Terrain {
     }
     ctx.putImageData(img, 0, 0);
     // route line
-    ctx.strokeStyle = 'rgba(255,220,150,0.55)'; ctx.lineWidth = 1.5;
     ctx.beginPath();
     this.route.forEach((p, i) => {
       const x = (p.x + this.half) / this.size * S, y = (p.z + this.half) / this.size * S;
       if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
     });
-    ctx.closePath(); ctx.stroke();
+    ctx.closePath();
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(60,40,24,0.55)'; ctx.lineWidth = 3.2; ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,236,196,0.9)'; ctx.lineWidth = 1.6; ctx.stroke();
+    // landmarks
+    for (const st of this.sites || []) {
+      if (!st.built) continue;
+      const x = (st.x + this.half) / this.size * S, y = (st.z + this.half) / this.size * S;
+      ctx.fillStyle = 'rgba(255,246,228,0.95)'; ctx.strokeStyle = 'rgba(60,40,20,0.8)'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(x, y, 3.2, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+    }
     return c;
   }
 
@@ -868,6 +1005,8 @@ class Terrain {
       this.fire.outer.rotation.y = time * 0.7;
       if (this.fire.light) this.fire.light.intensity = this.fireBase * (0.85 + Math.sin(time * 17) * 0.1 + Math.sin(time * 7.3) * 0.05);
     }
+    if (this.spinners) for (const s of this.spinners) s.mesh.rotation[s.axis || 'z'] = time * s.speed + (s.phase || 0);
+    if (this.blinkMat) this.blinkMat.emissiveIntensity = (time % 1.6) < 0.5 ? 3 : 0.15;
     // hide prop chunks beyond the draw distance (mostly lost in the haze anyway)
     if (camPos) {
       const lim = this.propDist + 91; // plus the chunk half-diagonal

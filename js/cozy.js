@@ -80,7 +80,8 @@ function buildCozyProps(T) {
   }
 
   // ---- open spots in the countryside for cottages and hay ----
-  const spots = [];
+  // landmarks claim their ground first
+  const spots = (T.sites || []).map(st => ({ x: st.x, z: st.z }));
   // distance to the trail (the terrain only stores it within ~17 m of the road)
   const trailDist = (x, z) => {
     let b = 1e18;
@@ -94,6 +95,7 @@ function buildCozyProps(T) {
       T.getNormal(x, z, nrm);
       if (nrm.y < flat - (k / 400) * 0.05) continue;   // accept a little more slope if flat ground is scarce
       if (spots.some(s => (s.x - x) ** 2 + (s.z - z) ** 2 < sep * sep)) continue;
+      if ((T.sites || []).some(st => (st.x - x) ** 2 + (st.z - z) ** 2 < 45 * 45)) continue;
       const s = { x, z, y: T.groundHeight(x, z) };
       spots.push(s);
       return s;

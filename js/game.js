@@ -73,6 +73,15 @@
   state.vehIdx = clamp(state.vehIdx | 0, 0, VEHICLES.length - 1);
   if (!['free', 'race', 'exp'].includes(state.mode)) state.mode = 'free';
   state.randSeed = store.get('randSeed', 0) || newSeed();
+  // every hand-made map gets a randomly planned trail, kept until you ask for a new one
+  state.trails = store.get('trails', {});
+  function trailFor(map) {
+    if (map.random) return '';
+    if (!state.trails[map.id]) { state.trails[map.id] = newSeed(); store.set('trails', state.trails); }
+    map.trailSeed = state.trails[map.id];
+    map.bestId = map.id + '_t' + map.trailSeed;
+    return map.trailSeed;
+  }
   state.credits = store.get('credits', 0);
   state.upg = Object.assign({ engine: 0, tyres: 0, nitro: 0 }, store.get('upg', {}));
   function newSeed() { return 1 + Math.floor(Math.random() * 99999); }
@@ -243,7 +252,7 @@
   }
 
   // Build terrain (only if map/quality changed) and the vehicle.
-  const worldKey = () => state.mapIdx + '|' + state.quality + '|' + (MAPS[state.mapIdx].random ? state.randSeed : '');
+  const worldKey = () => state.mapIdx + '|' + state.quality + '|' + (MAPS[state.mapIdx].random ? state.randSeed : trailFor(MAPS[state.mapIdx]));
   function ensureWorld(cb) {
     if (worldKey() === builtKey && terrain) { spawnVehicle(); cb && cb(); return; }
     loading(true, 'Generating ' + MAPS[state.mapIdx].name + '…');
@@ -415,12 +424,14 @@
       const b = document.createElement('button');
       b.className = 'map-card' + (i === state.mapIdx ? ' on' : '');
       const dice = m.random ? '<span class="dice">&#127922; NEW</span>' : '';
-      b.innerHTML = `<div class="thumb" style="background:${m.thumb}"></div><div><b>${m.name}${dice}</b><small>${m.tag}</small></div>`;
+      const sub = !m.random && i === state.mapIdx && state.trails[m.id] ? `Trail #${state.trails[m.id]} · click for a new trail` : m.tag;
+      b.innerHTML = `<div class="thumb" style="background:${m.thumb}"></div><div><b>${m.name}${dice}</b><small>${sub}</small></div>`;
       b.title = m.desc;
       b.onclick = () => {
         if (state.mapIdx === i) {
-          if (!m.random) return;
-          state.randSeed = newSeed(); // click Random World again for a new world
+          // click the selected map again: a new world (Random) or a freshly planned trail
+          if (m.random) state.randSeed = newSeed();
+          else { state.trails[m.id] = newSeed(); store.set('trails', state.trails); }
         }
         if (m.random) store.set('randSeed', state.randSeed);
         state.mapIdx = i; store.set('map', i);
