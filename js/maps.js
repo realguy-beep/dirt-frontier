@@ -3,12 +3,11 @@
 // height(x,z,noise) -> metres.  color(out, h, slope, x, z, noise, palette, waterLevel) writes a THREE.Color.
 
 function duneHeight(x, z, n) {
-  let h = n.fbm(x * 0.0016, z * 0.0016, 3) * 24;
+  let h = n.fbm(x * 0.0013, z * 0.0013, 3) * 30;
   const w = n.fbm(x * 0.003 + 7, z * 0.003, 2) * 60;
-  const r = n.ridged((x + w) * 0.0055, (z * 0.6 + w * 0.3) * 0.0055, 2);
-  h += r * r * 18;
-  h += n.fbm(x * 0.02, z * 0.02, 2) * 1.2;
-  h += Math.sin((x + z * 0.3) * 0.6 + n.noise2(x * 0.01, z * 0.01) * 4) * 0.05;
+  const r = n.ridged((x + w) * 0.0045, (z * 0.6 + w * 0.3) * 0.0045, 2);
+  h += smoothstep(0.15, 1.0, r) * 15;            // rounded dune tops
+  h += n.fbm(x * 0.018, z * 0.018, 2) * 0.6;
   return h;
 }
 
@@ -86,7 +85,7 @@ const MAPS = [
     height: duneHeight,
     color: duneColor,
     props: DESERT_PROPS,
-    grass: { density: 0.14, height: 0.55, tint: 0xa89a58 },
+    grass: { density: 0.24, height: 0.55, tint: 0xa89a58 },
   },
   {
     id: 'frost', name: 'Frostpeak Pass', tag: 'Snow · Ice · Mountains',
@@ -104,11 +103,11 @@ const MAPS = [
     weather: 'snow',
     palette: { snowA: 0xf3f6fa, snowB: 0xdde6f0, rock: 0x5e6268, ice: 0xb6d2e6, road: 0xa8a8a8 },
     height(x, z, n) {
-      let h = n.ridged(x * 0.002, z * 0.002, 5) * 60 - 10;
-      h += n.fbm(x * 0.005, z * 0.005, 3) * 12;
+      let h = n.fbm(x * 0.0013, z * 0.0013, 4) * 52 + n.fbm(x * 0.0045 + 9, z * 0.0045 - 4, 3) * 11;
       const d = Math.sqrt(x * x + z * z);
-      h *= 0.35 + 0.65 * smoothstep(120, 380, d);
-      h += n.fbm(x * 0.03, z * 0.03, 2) * 0.9;
+      h *= 0.45 + 0.55 * smoothstep(100, 380, d);
+      h += smoothstep(260, 470, d) * 30 * (n.fbm(x * 0.004 + 50, z * 0.004, 2) * 0.5 + 0.7);
+      h += n.fbm(x * 0.025, z * 0.025, 2) * 0.6;
       return h;
     },
     color(o, h, s, x, z, n, P) {
@@ -135,14 +134,14 @@ const MAPS = [
     water: null,
     friction: 0.95, rolling: 1.1,
     dust: 0xc0704a, track: 0x5a2a18, trackAlpha: 0.4, dustAmount: 1.0,
-    grass: { density: 0.25, height: 0.55, tint: 0x8e9448 },
+    grass: { density: 0.5, height: 0.6, tint: 0x8e9448 },
     palette: { redA: 0xb4532e, redB: 0xd8875a, cream: 0xe0b48a, floor: 0xc07a50, dark: 0x6e3020, road: 0x9a6040 },
     height(x, z, n) {
-      const v = n.fbm(x * 0.0028, z * 0.0028, 4) * 0.5 + 0.5;
-      let m = smoothstep(0.42, 0.62, v) * 34 + smoothstep(0.62, 0.8, v) * 22;
+      const v = n.fbm(x * 0.0022, z * 0.0022, 4) * 0.5 + 0.5;
+      let m = smoothstep(0.38, 0.66, v) * 30 + smoothstep(0.62, 0.84, v) * 18;
       const step = 8, k = m / step, fl = Math.floor(k), f = k - fl;
-      m = (fl + smoothstep(0.5, 1.0, f)) * step;
-      return m + n.fbm(x * 0.012, z * 0.012, 3) * 3 + n.fbm(x * 0.05, z * 0.05, 2) * 0.5;
+      m = (fl + smoothstep(0.25, 1.0, f)) * step;
+      return m + n.fbm(x * 0.0015 + 20, z * 0.0015, 3) * 16 + n.fbm(x * 0.012, z * 0.012, 3) * 2.5;
     },
     color(o, h, s, x, z, n, P) {
       const t = h * 0.45 + n.noise2(x * 0.01, z * 0.01) * 1.5;
@@ -172,7 +171,7 @@ const MAPS = [
     water: null,
     friction: 0.78, rolling: 1.8,
     dust: 0x8a8aa0, track: 0x4a3a2a, trackAlpha: 0.5, dustAmount: 1.2,
-    grass: { density: 0.1, height: 0.5, tint: 0x8a8462 },
+    grass: { density: 0.18, height: 0.5, tint: 0x8a8462 },
     palette: { sandA: 0xd8b888, sandB: 0xc49a68, sandC: 0xa8784a, rock: 0x7a6250, road: 0xa08060 },
     height: duneHeight,
     color: duneColor,
@@ -233,16 +232,17 @@ MAPS.push(
       exposure: 1.0, night: false, stars: 0, envIntensity: 0.6,
     },
     water: { level: -6, color: 0xff5a10, emissive: 0xff4a00, lava: true },
+    grass: { density: 0.22, height: 0.5, tint: 0x5e6034 },
     friction: 0.85, rolling: 1.3,
     dust: 0x3a3434, track: 0x141210, trackAlpha: 0.55, dustAmount: 1.1,
     palette: { ashA: 0x2e2b2a, ashB: 0x4a4542, rock: 0x1e1a1a, rust: 0x7a3a22, sulfur: 0xb8a040, road: 0x5a504a },
     height(x, z, n) {
-      let h = n.ridged(x * 0.0024, z * 0.0024, 4) * 36 - 8;
-      h += n.fbm(x * 0.006 + 3, z * 0.006, 3) * 10;
+      let h = n.fbm(x * 0.0015, z * 0.0015, 4) * 40 - 2;
+      h += n.fbm(x * 0.005 + 3, z * 0.005, 3) * 9;
       // a volcano with a crater
       const vx = x + 260, vz = z - 240, d2 = vx * vx + vz * vz;
       h += 70 * Math.exp(-d2 / (140 * 140)) - 40 * Math.exp(-d2 / (40 * 40));
-      h += n.fbm(x * 0.04, z * 0.04, 2) * 0.9;
+      h += n.fbm(x * 0.03, z * 0.03, 2) * 0.6;
       return h;
     },
     color(o, h, s, x, z, n, P, wl) {
@@ -276,9 +276,9 @@ function makeRandomMap(seed) {
   const r = mulberry32(seed);
   const style = RANDOM_MAP_STYLES[Math.floor(r() * RANDOM_MAP_STYLES.length)];
   const base = MAPS.find(m => m.id === style);
-  const amp = 16 + r() * 38, freq = 0.0016 + r() * 0.0024, ridge = r(), warp = r() * 90;
-  const bumps = 0.6 + r() * 1.6, ox = r() * 1000, oz = r() * 1000;
-  const terrace = r() < 0.25 ? 5 + r() * 6 : 0;
+  const amp = 24 + r() * 32, freq = 0.0011 + r() * 0.0013, ridge = r() * 0.4, warp = r() * 90;
+  const bumps = 0.3 + r() * 0.6, ox = r() * 1000, oz = r() * 1000;
+  const terrace = 0; r();
   const lake = base.water ? true : r() < 0.3;
   const la = r() * Math.PI * 2, ld = r() * 320, lx = Math.cos(la) * ld, lz = Math.sin(la) * ld;
   const lr = 70 + r() * 90, lDepth = amp * 0.6 + 14;

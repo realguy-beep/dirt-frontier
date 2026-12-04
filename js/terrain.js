@@ -293,6 +293,18 @@ class Terrain {
         H[j * vn + i] = h;
       }
     }
+    // smooth out small lumps and sharp creases: a few separable [1 2 1] blur passes (about 3-4 m wide)
+    const T = new Float32Array(vn * vn), passes = Math.max(2, Math.round(10 / this.cell));
+    for (let p = 0; p < passes; p++) {
+      for (let j = 0; j < vn; j++) for (let i = 0; i < vn; i++) {
+        const k = j * vn + i;
+        T[k] = (H[k - (i > 0)] + 2 * H[k] + H[k + (i < vn - 1)]) * 0.25;
+      }
+      for (let j = 0; j < vn; j++) for (let i = 0; i < vn; i++) {
+        const k = j * vn + i;
+        H[k] = (T[k - (j > 0) * vn] + 2 * T[k] + T[k + (j < vn - 1) * vn]) * 0.25;
+      }
+    }
   }
 
   // Drivable height: the bridge deck where there is one, otherwise the ground
