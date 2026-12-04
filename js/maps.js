@@ -39,14 +39,16 @@ const MAPS = [
       sunIntensity: 3.0, hemiSky: 0xcfe6ff, hemiGround: 0x3d4a2a, hemiIntensity: 1.0, fogDensity: 0.0024,
       exposure: 0.9, night: false, stars: 0, envIntensity: 0.9,
     },
-    water: { level: -9, color: 0x24576a },
+    water: { level: -9, color: 0x2a6e7a },
     friction: 1.0, rolling: 1.0,
     dust: 0x7a6548, track: 0x2b2218, trackAlpha: 0.45, dustAmount: 0.8,
-    palette: { grassA: 0x45702a, grassB: 0x7a9840, dirt: 0x6e5638, rock: 0x77746e, sand: 0xbfae80, road: 0x8a6c48 },
+    palette: { grassA: 0x4a8230, grassB: 0x8cae46, dirt: 0x7a5c3a, rock: 0x86827a, sand: 0xcab888, road: 0x9a7a52 },
+    grass: { density: 1, height: 0.75 },
     height(x, z, n) {
-      let h = n.fbm(x * 0.0022, z * 0.0022, 5) * 34;
-      h += n.ridged(x * 0.005 + 31, z * 0.005 - 17, 3) * 12;
-      h += n.fbm(x * 0.025, z * 0.025, 2) * 1.4;
+      // big, soft rolling hills with gentler ones on top
+      let h = n.fbm(x * 0.0013, z * 0.0013, 4) * 50;
+      h += n.fbm(x * 0.0042 + 31, z * 0.0042 - 17, 3) * 11;
+      h += n.fbm(x * 0.022, z * 0.022, 2) * 0.8;
       const dx = x - 160, dz = z + 150;
       h -= 26 * Math.exp(-(dx * dx + dz * dz) / (120 * 120));
       return h;
@@ -63,7 +65,7 @@ const MAPS = [
     props: [
       { kind: 'pine', count: 2600, maxSlope: 0.36, avoidRoad: 9, scale: [0.8, 1.7], cluster: -0.15, color: 0x2f5a2c, collide: true },
       { kind: 'broadleaf', count: 420, maxSlope: 0.3, avoidRoad: 9, scale: [0.8, 1.3], cluster: -0.35, color: 0x4f7d2e, collide: true },
-      { kind: 'rock', count: 320, maxSlope: 0.9, avoidRoad: 8, scale: [0.5, 2.8], color: 0x7d7b76, collide: true },
+      { kind: 'rock', count: 320, maxSlope: 0.9, avoidRoad: 8, scale: [0.5, 2.8], color: 0x8a8780, moss: 0x5a8a2e, collide: true },
       { kind: 'shrub', count: 900, maxSlope: 0.45, avoidRoad: 4, scale: [0.6, 1.4], color: 0x4a6e2a },
     ],
   },
@@ -84,6 +86,7 @@ const MAPS = [
     height: duneHeight,
     color: duneColor,
     props: DESERT_PROPS,
+    grass: { density: 0.14, height: 0.55, tint: 0xa89a58 },
   },
   {
     id: 'frost', name: 'Frostpeak Pass', tag: 'Snow · Ice · Mountains',
@@ -132,6 +135,7 @@ const MAPS = [
     water: null,
     friction: 0.95, rolling: 1.1,
     dust: 0xc0704a, track: 0x5a2a18, trackAlpha: 0.4, dustAmount: 1.0,
+    grass: { density: 0.25, height: 0.55, tint: 0x8e9448 },
     palette: { redA: 0xb4532e, redB: 0xd8875a, cream: 0xe0b48a, floor: 0xc07a50, dark: 0x6e3020, road: 0x9a6040 },
     height(x, z, n) {
       const v = n.fbm(x * 0.0028, z * 0.0028, 4) * 0.5 + 0.5;
@@ -168,6 +172,7 @@ const MAPS = [
     water: null,
     friction: 0.78, rolling: 1.8,
     dust: 0x8a8aa0, track: 0x4a3a2a, trackAlpha: 0.5, dustAmount: 1.2,
+    grass: { density: 0.1, height: 0.5, tint: 0x8a8462 },
     palette: { sandA: 0xd8b888, sandB: 0xc49a68, sandC: 0xa8784a, rock: 0x7a6250, road: 0xa08060 },
     height: duneHeight,
     color: duneColor,
@@ -187,16 +192,17 @@ MAPS.push(
       sunIntensity: 2.8, hemiSky: 0xe8dcc8, hemiGround: 0x5a3a20, hemiIntensity: 0.95, fogDensity: 0.0028,
       exposure: 0.92, night: false, stars: 0, envIntensity: 0.85,
     },
-    water: { level: -7, color: 0x2c5260 },
+    water: { level: -7, color: 0x2e6672 },
+    grass: { density: 0.9, height: 0.8 },
     friction: 0.9, rolling: 1.15,
     dust: 0x7a5a3a, track: 0x3a2414, trackAlpha: 0.45, dustAmount: 0.8,
     palette: { grassA: 0x8a7a32, grassB: 0xb0862e, leaf: 0xb4541e, dirt: 0x6a4a2c, rock: 0x7a7068, sand: 0xb8a07a, road: 0x7a5a3a },
     height(x, z, n) {
-      let h = n.fbm(x * 0.0026, z * 0.0026, 5) * 30 + n.ridged(x * 0.004 - 11, z * 0.004 + 5, 3) * 16;
+      let h = n.fbm(x * 0.0015, z * 0.0015, 4) * 46 + n.fbm(x * 0.0048 - 11, z * 0.0048 + 5, 3) * 13;
       // a winding river valley across the map
       const rv = z - 120 * Math.sin(x * 0.006) - n.noise2(x * 0.003, 7) * 60;
       h -= 24 * Math.exp(-(rv * rv) / (40 * 40));
-      h += n.fbm(x * 0.03, z * 0.03, 2) * 1.2;
+      h += n.fbm(x * 0.03, z * 0.03, 2) * 0.8;
       return h;
     },
     color(o, h, s, x, z, n, P, wl) {
@@ -212,7 +218,7 @@ MAPS.push(
       { kind: 'broadleaf', count: 1300, maxSlope: 0.36, avoidRoad: 9, scale: [0.8, 1.5], cluster: -0.2, color: 0xc8641e, collide: true },
       { kind: 'broadleaf', count: 700, maxSlope: 0.36, avoidRoad: 9, scale: [0.8, 1.4], cluster: -0.1, color: 0xe0a82a, collide: true },
       { kind: 'pine', count: 450, maxSlope: 0.36, avoidRoad: 9, scale: [0.8, 1.5], cluster: 0.1, color: 0x34522a, collide: true },
-      { kind: 'rock', count: 300, maxSlope: 0.9, avoidRoad: 8, scale: [0.5, 2.6], color: 0x7a746c, collide: true },
+      { kind: 'rock', count: 300, maxSlope: 0.9, avoidRoad: 8, scale: [0.5, 2.6], color: 0x857e74, moss: 0x8a7a30, collide: true },
       { kind: 'shrub', count: 700, maxSlope: 0.45, avoidRoad: 4, scale: [0.6, 1.3], color: 0x9a5a22 },
     ],
   },

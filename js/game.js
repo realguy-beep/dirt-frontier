@@ -21,6 +21,7 @@
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  Terrain.webgl2 = renderer.capabilities.isWebGL2;   // grass needs vertex texture reads
 
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 2600);
@@ -174,6 +175,7 @@
       sun.intensity *= 0.92;
     }
     clouds.setTint(e.skyHorizon, !!e.night);
+    if (terrain) { terrain.setLook(state.look === 'stylised'); terrain.tintHorizon(e); }
     if (envRT) envRT.dispose();
     envRT = pmrem.fromScene(envScene, 0, 0.1, 3000);
     scene.environment = envRT.texture;
@@ -1143,7 +1145,7 @@
 
     updateCamera(dt);
     updateArrow(dt);
-    terrain.update(state.time, camera.position);
+    terrain.update(state.time, camera.position, vehicle.rpos);
     if (clouds.mesh.visible) clouds.update(dt);
     // spin the active checkpoint ring
     for (const o of checkpointObjs) if (o.group.visible) o.ring.rotation.z += dt * 0.6;

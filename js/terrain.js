@@ -59,8 +59,8 @@ function mergeGeoms(list) {
 
 // Give every vertex of a (non-indexed, flat) geometry a colour computed per face.
 function paintGeom(geom, fn) {
+  if (!geom.attributes.normal) geom.computeVertexNormals();
   const g = geom.index ? geom.toNonIndexed() : geom;
-  g.computeVertexNormals();
   const p = g.attributes.position, n = g.attributes.normal, cnt = p.count;
   const col = new Float32Array(cnt * 3), c = new THREE.Color();
   for (let f = 0; f < cnt; f += 3) {
@@ -82,29 +82,59 @@ const PropLib = {
     const tint = (c, k) => { c.copy(base).multiplyScalar(k); };
     switch (spec.kind) {
       case 'pine': {
-        const trunk = paintGeom(new THREE.CylinderGeometry(0.16, 0.28, 2.4, 6).translate(0, 1.2, 0), c => c.copy(bark));
-        const cones = [[1.75, 2.8, 2.9], [1.35, 2.5, 4.1], [0.9, 2.1, 5.3]].map(([r, h, y]) =>
-          new THREE.ConeGeometry(r, h, 8).translate(0, y, 0));
-        const leaves = cones.map((g, li) => paintGeom(g, (c, cy, ny) => {
-          tint(c, 0.85 + rnd() * 0.3);
-          if (ny < 0) c.multiplyScalar(0.55);
-          if (spec.snow && ny > 0.2) c.lerp(snow, 0.75 + rnd() * 0.2);
-        }));
-        return { geom: mergeGeoms([trunk, ...leaves]), r: 0.38, top: 6.2 };
+        const trunk = paintGeom(new THREE.CylinderGeometry(0.14, 0.3, 2.6, 7).translate(0, 1.3, 0), c => c.copy(bark));
+        // soft layered tiers with drooping, wavy skirts
+        const tiers = [[2.05, 2.3, 2.5], [1.72, 2.1, 3.45], [1.38, 1.9, 4.35], [1.02, 1.7, 5.2], [0.62, 1.45, 6.0]];
+        const v = new THREE.Vector3();
+        const leaves = tiers.map(([r, h, y], ti) => {
+          const g = new THREE.ConeGeometry(r, h, 11, 1);
+          const p = g.attributes.position, nn = g.attributes.normal;
+          for (let i = 0; i < p.count; i++) {
+            const x = p.getX(i), z = p.getZ(i);
+            if (p.getY(i) < 0 && (x || z)) {
+              const a = Math.atan2(z, x);
+              p.setY(i, p.getY(i) - 0.28 * (Math.sin(a * 5 + ti * 1.7) * 0.5 + 0.5));
+            }
+            v.set(nn.getX(i) + x * 0.5, nn.getY(i) + 0.25, nn.getZ(i) + z * 0.5).normalize();
+            nn.setXYZ(i, v.x, v.y, v.z);
+          }
+          g.translate(0, y, 0);
+          return paintGeom(g, (c, cy, ny) => {
+            tint(c, 0.62 + ti * 0.12 + rnd() * 0.12);
+            if (ny < -0.1) c.multiplyScalar(0.5);
+            if (spec.snow && ny > 0.2) c.lerp(snow, 0.75 + rnd() * 0.2);
+          });
+        });
+        return { geom: mergeGeoms([trunk, ...leaves]), r: 0.38, top: 6.6 };
       }
       case 'broadleaf': {
-        const trunk = paintGeom(new THREE.CylinderGeometry(0.18, 0.3, 3.0, 6).translate(0, 1.5, 0), c => c.copy(bark));
+        const pb = geo => paintGeom(geo, c => c.copy(bark).multiplyScalar(1.15));
+        const parts = [
+          pb(new THREE.CylinderGeometry(0.16, 0.34, 3.3, 7).translate(0, 1.65, 0)),
+          pb(new THREE.CylinderGeometry(0.07, 0.13, 1.7, 5).rotateZ(-0.75).translate(0.55, 2.95, 0)),
+          pb(new THREE.CylinderGeometry(0.07, 0.12, 1.6, 5).rotateZ(0.7).translate(-0.5, 3.1, 0.1)),
+        ];
+        // fluffy canopy: lumpy blobs whose normals point away from the canopy centre
+        const C = new THREE.Vector3(0, 4.4, 0), v = new THREE.Vector3(), warm = new THREE.Color(0xffe08a);
         const blob = (r, x, y, z) => {
           const g = new THREE.IcosahedronGeometry(r, 1);
-          const p = g.attributes.position;
+          const p = g.attributes.position, nn = g.attributes.normal;
           for (let i = 0; i < p.count; i++) {
-            const k = 1 + (Math.sin(p.getX(i) * 3.1 + p.getY(i) * 2.3) * 0.5 + Math.cos(p.getZ(i) * 2.7) * 0.5) * 0.12;
-            p.setXYZ(i, p.getX(i) * k, p.getY(i) * k * 0.82, p.getZ(i) * k);
+            const k = 1 + (Math.sin(p.getX(i) * 3.1 + p.getY(i) * 2.3) * 0.5 + Math.cos(p.getZ(i) * 2.7) * 0.5) * 0.1;
+            p.setXYZ(i, p.getX(i) * k + x, p.getY(i) * k * 0.86 + y, p.getZ(i) * k + z);
+            v.set(p.getX(i) - C.x, (p.getY(i) - C.y) * 1.25, p.getZ(i) - C.z).normalize().multiplyScalar(0.7);
+            v.x += nn.getX(i) * 0.3; v.y += nn.getY(i) * 0.3; v.z += nn.getZ(i) * 0.3; v.normalize();
+            nn.setXYZ(i, v.x, v.y, v.z);
           }
-          g.translate(x, y, z);
-          return paintGeom(g, (c, cy, ny) => { tint(c, 0.8 + rnd() * 0.35); if (ny < -0.2) c.multiplyScalar(0.6); });
+          return paintGeom(g, (c, cy) => {
+            const t = clamp((cy - 2.9) / 3.3, 0, 1);
+            tint(c, 0.58 + t * 0.6 + rnd() * 0.1);
+            if (t > 0.55) c.lerp(warm, (t - 0.55) * 0.25);
+          });
         };
-        return { geom: mergeGeoms([trunk, blob(1.9, 0, 3.8, 0), blob(1.3, 0.9, 3.2, 0.5), blob(1.2, -0.8, 4.4, -0.4)]), r: 0.42, top: 5.6 };
+        parts.push(blob(1.75, 0, 4.5, 0), blob(1.3, 1.15, 3.9, 0.4), blob(1.25, -1.05, 4.05, -0.5),
+          blob(1.2, 0.2, 5.5, -0.3), blob(1.1, -0.35, 3.8, 1.05), blob(1.05, 0.55, 4.1, -1.15));
+        return { geom: mergeGeoms(parts), r: 0.42, top: 6.4 };
       }
       case 'cactus': {
         const g = new THREE.Color(0x5a8040);
@@ -129,8 +159,10 @@ const PropLib = {
           p.setXYZ(i, x * k * 1.15, y * k * 0.7, z * k);
         }
         g.translate(0, 0.25, 0);
+        const moss = spec.moss !== undefined ? new THREE.Color(spec.moss) : null;
         const geo = paintGeom(g, (c, cy, ny) => {
-          tint(c, 0.8 + rnd() * 0.35);
+          tint(c, 0.72 + rnd() * 0.3 + Math.max(0, ny) * 0.2);
+          if (moss && ny > 0.45) c.lerp(moss, smoothstep(0.45, 0.8, ny) * 0.85);
           if (spec.snow && ny > 0.35) c.lerp(snow, 0.85);
         });
         return { geom: geo, r: 0.95, top: 1.0, rockScale: true };
@@ -150,9 +182,13 @@ const PropLib = {
       }
       case 'shrub':
       default: {
-        const g = new THREE.IcosahedronGeometry(0.7, 0);
-        g.scale(1, 0.65, 1); g.translate(0, 0.3, 0);
-        return { geom: paintGeom(g, c => tint(c, 0.75 + rnd() * 0.4)), r: 0, top: 0.8 };
+        // a little cluster of round, soft bushes
+        const parts = [[0.62, 0, 0.32, 0], [0.48, 0.5, 0.25, 0.2], [0.45, -0.42, 0.22, -0.25]].map(([r, x, y, z]) => {
+          const g = new THREE.IcosahedronGeometry(r, 1);
+          g.scale(1, 0.78, 1); g.translate(x, y, z);
+          return paintGeom(g, (c, cy, ny) => tint(c, 0.6 + clamp(ny, 0, 1) * 0.45 + rnd() * 0.12));
+        });
+        return { geom: mergeGeoms(parts), r: 0, top: 0.8 };
       }
     }
   },
@@ -181,6 +217,65 @@ class Terrain {
     this.buildWater();
     this.scatterProps();
     this.buildBridges();
+    this.buildHorizon();
+    const G = { high: [150, 34000], low: [100, 13000] }[quality];
+    if (G && map.grass && Terrain.webgl2 && typeof Grass !== 'undefined') {
+      this.grass = new Grass(this, G[0], G[1]);
+      this.add(this.grass.mesh);
+    }
+  }
+
+  // Stylised = painterly ground and soft round foliage; classic = grainy ground and faceted props
+  setLook(stylised) {
+    this.lookU.uPaint.value = stylised ? 1 : 0;
+    this.groundMat.normalScale.setScalar(stylised ? 0.35 : 0.9);
+    for (const m of this.propMats) m.flatShading = !stylised;
+  }
+
+  // Two layers of hazy hills far beyond the map edge, so the horizon reads as a big open landscape
+  buildHorizon() {
+    const col = this.colors, avg = new THREE.Color(0, 0, 0);
+    let cnt = 0;
+    for (let k = 0; k < col.length; k += 3 * 97) { avg.r += col[k]; avg.g += col[k + 1]; avg.b += col[k + 2]; cnt++; }
+    avg.multiplyScalar(1 / cnt);
+    this.horizonBase = avg;
+    const SEG = 180, n = this.noise, pos = [], cols = [], idx = [];
+    const layers = [[1180, 35, 150, 0.45, 3], [1360, 80, 260, 0.68, 7]];
+    this.horizonLayers = layers;
+    for (const [R, h0, h1, , off] of layers) {
+      const base = pos.length / 3;
+      for (let i = 0; i <= SEG; i++) {
+        const a = i / SEG * Math.PI * 2, ca = Math.cos(a), sa = Math.sin(a);
+        const f = n.fbm(ca * 2.2 + off, sa * 2.2 - off, 4) * 0.5 + 0.5;
+        const h = h0 + (h1 - h0) * f * f;
+        pos.push(ca * R, h, sa * R, ca * R, -80, sa * R);
+        cols.push(0, 0, 0, 0, 0, 0);
+        if (i < SEG) { const v = base + i * 2; idx.push(v, v + 1, v + 2, v + 1, v + 3, v + 2); }
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+    geo.setIndex(idx);
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, side: THREE.DoubleSide }));
+    m.frustumCulled = false; m.renderOrder = -5;
+    this.horizon = m;
+    this.add(m);
+  }
+
+  // colour the far hills by blending the land colour into the sky's horizon haze
+  tintHorizon(env) {
+    if (!this.horizon) return;
+    const hz = new THREE.Color(env.skyHorizon), top = new THREE.Color(env.skyTop), c = new THREE.Color();
+    const land = this.horizonBase.clone().multiplyScalar(env.night ? 0.5 : 0.85).lerp(top, 0.12);
+    const ca = this.horizon.geometry.attributes.color, per = (180 + 1) * 2;
+    this.horizonLayers.forEach(([, , , haze], L) => {
+      for (let i = 0; i < per; i += 2) {
+        c.copy(land).lerp(hz, haze); ca.setXYZ(L * per + i, c.r, c.g, c.b);
+        c.copy(land).lerp(hz, Math.min(1, haze + 0.4)); ca.setXYZ(L * per + i + 1, c.r, c.g, c.b);
+      }
+    });
+    ca.needsUpdate = true;
   }
 
   generateHeights() {
@@ -472,10 +567,26 @@ class Terrain {
       }
     }
     const tex = getDetailTextures();
-    const mat = new THREE.MeshStandardMaterial({
+    const mat = this.groundMat = new THREE.MeshStandardMaterial({
       vertexColors: true, roughness: 0.96, metalness: 0,
       map: tex.detail, normalMap: tex.normal, normalScale: new THREE.Vector2(0.9, 0.9),
     });
+    // Painterly ground: big soft patches of lighter / warmer and darker / cooler colour, finer grain toned down
+    const U = this.lookU = { uPaint: { value: 1 } };
+    mat.onBeforeCompile = sh => {
+      sh.uniforms.uPaint = U.uPaint;
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vWP;')
+        .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vWP;\nuniform float uPaint;')
+        .replace('#include <map_fragment>', `
+          vec3 grain = texture2D(map, vMapUv).rgb;
+          float m1 = texture2D(map, vWP.xz * 0.0037).r, m2 = texture2D(map, vWP.xz * 0.016 + 0.37).r;
+          float mac = clamp((m1 * 0.6 + m2 * 0.4 - 0.74) * 4.0, -1.0, 1.0);
+          vec3 paint = (1.0 + mac * 0.17) * mix(vec3(0.95, 0.99, 1.07), vec3(1.07, 1.02, 0.88), mac * 0.5 + 0.5);
+          diffuseColor.rgb *= mix(grain, paint * mix(vec3(1.0), grain / 0.76, 0.3), uPaint);`);
+    };
     // Split the terrain into 64x64-cell tiles that share one vertex buffer, so tiles
     // outside the camera view are skipped instead of drawing the whole map every frame.
     const aPos = new THREE.BufferAttribute(pos, 3), aNor = new THREE.BufferAttribute(nor, 3);
@@ -636,10 +747,12 @@ class Terrain {
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), p = new THREE.Vector3();
     const e = new THREE.Euler(), col = new THREE.Color();
     const qmul = this.propMul, CH = 128, nCh = Math.ceil(this.size / CH);
+    this.propMats = [];
     for (const spec of this.map.props) {
       const proto = PropLib.build(spec);
       const count = Math.round(spec.count * qmul);
-      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.92, metalness: 0 });
+      const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
+      this.propMats.push(mat);
       // instances are grouped into 128 m chunks so off-screen / far-away ones can be skipped
       const buckets = new Map();
       let placed = 0, tries = 0;
@@ -725,7 +838,8 @@ class Terrain {
     return c;
   }
 
-  update(time, camPos) {
+  update(time, camPos, carPos) {
+    if (this.grass && camPos) this.grass.update(time, camPos, carPos || camPos);
     // hide prop chunks beyond the draw distance (mostly lost in the haze anyway)
     if (camPos) {
       const lim = this.propDist + 91; // plus the chunk half-diagonal
@@ -748,5 +862,6 @@ class Terrain {
       if (m.dispose) m.dispose();
     }
     this.meshes = [];
+    if (this.grass) this.grass.dispose();
   }
 }

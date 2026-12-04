@@ -24,12 +24,12 @@ class Clouds {
       const s = 0.55 + rnd() * 0.5;
       g.scale(s * 1.2, s * 0.85, s);
       g.translate((rnd() - 0.5) * 2.4, (rnd() - 0.2) * 0.5, (rnd() - 0.5) * 1.2);
-      parts.push(g.toNonIndexed());
+      parts.push(g);
     }
     const geo = mergeGeoms(parts);
     geo.deleteAttribute('color');
-    geo.computeVertexNormals();   // non-indexed -> faceted, low-poly shading
-    this.material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, flatShading: true, fog: false, emissive: 0x8a929e, emissiveIntensity: 0.55 });
+    // keep the round sphere normals: soft, puffy shading
+    this.material = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, fog: false, emissive: 0x8a929e, emissiveIntensity: 0.55 });
     this.mesh = new THREE.InstancedMesh(geo, this.material, count);
     this.mesh.frustumCulled = false;
     this.mesh.castShadow = false; this.mesh.receiveShadow = false;
@@ -64,4 +64,117 @@ class Clouds {
     }
     this.mesh.instanceMatrix.needsUpdate = true;
   }
+}
+
+// ---------- Swaying grass around the camera ----------
+// One instanced draw call. Tufts live on a fixed square that wraps around the camera, and the
+// vertex shader reads height + colour from textures of the terrain, so nothing is rebuilt as you drive.
+class Grass {
+  constructor(terrain, size, count) {
+    const t = terrain, vn = t.vn, cfg = t.map.grass, wl = t.waterLevel;
+    // height texture (exact terrain heights, read with texelFetch + manual bilinear)
+    this.hTex = new THREE.DataTexture(new Float32Array(t.heights), vn, vn, THREE.RedFormat, THREE.FloatType);
+    this.hTex.minFilter = this.hTex.magFilter = THREE.NearestFilter;
+    this.hTex.generateMipmaps = false; this.hTex.needsUpdate = true;
+    // colour + density texture: grass takes the ground colour under it so it blends in seamlessly
+    const info = new Uint8Array(vn * vn * 4), n = t.noise, tint = cfg.tint !== undefined ? new THREE.Color(cfg.tint) : null;
+    const enc = v => { v = Math.max(0, Math.min(1, v)); return Math.round((v <= 0.0031308 ? v * 12.92 : 1.055 * Math.pow(v, 1 / 2.4) - 0.055) * 255); };
+    const hAt = (i, j) => t.heights[clamp(j, 0, vn - 1) * vn + clamp(i, 0, vn - 1)];
+    for (let j = 0; j < vn; j++) {
+      for (let i = 0; i < vn; i++) {
+        const k = j * vn + i, x = -t.half + i * t.cell, z = -t.half + j * t.cell;
+        let r = t.colors[k * 3], g = t.colors[k * 3 + 1], b = t.colors[k * 3 + 2];
+        if (tint) { r += (tint.r - r) * 0.7; g += (tint.g - g) * 0.7; b += (tint.b - b) * 0.7; }
+        const sx = hAt(i - 1, j) - hAt(i + 1, j), sz = hAt(i, j - 1) - hAt(i, j + 1);
+        const slope = Math.hypot(sx, sz) / (2 * t.cell);
+        let d = cfg.density;
+        d *= 1 - smoothstep(0.5, 0.95, slope);
+        d *= smoothstep(5.5, 9.5, t.roadDist[k]);
+        d *= 1 - smoothstep(0.02, 0.25, t.mud[k]);
+        if (wl !== null && t.heights[k] < wl + 0.5) d = 0;
+        // meadows and clearings rather than an even carpet
+        d *= smoothstep(-0.45, 0.25, n.fbm(x * 0.006 - 40, z * 0.006 + 12, 2)) * 0.6 + 0.4;
+        if (cfg.density < 0.5) d *= smoothstep(0.0, 0.35, n.noise2(x * 0.03 + 5, z * 0.03));
+        info[k * 4] = enc(r); info[k * 4 + 1] = enc(g); info[k * 4 + 2] = enc(b); info[k * 4 + 3] = Math.round(clamp(d, 0, 1) * 255);
+      }
+    }
+    this.iTex = new THREE.DataTexture(info, vn, vn, THREE.RGBAFormat, THREE.UnsignedByteType);
+    this.iTex.colorSpace = THREE.SRGBColorSpace;
+    this.iTex.minFilter = this.iTex.magFilter = THREE.LinearFilter;
+    this.iTex.generateMipmaps = false; this.iTex.needsUpdate = true;
+
+    // one tuft = 7 tapered blades leaning outwards; y runs 0..1 along each blade
+    const rnd = mulberry32(5), pos = [];
+    for (let b = 0; b < 7; b++) {
+      const a = b / 7 * Math.PI * 2 + rnd() * 0.6, rad = 0.04 + rnd() * 0.3;
+      const cx = Math.cos(a) * rad, cz = Math.sin(a) * rad, h = 0.55 + rnd() * 0.45, w = 0.05 + rnd() * 0.04;
+      const lean = 0.12 + rnd() * 0.28, pa = rnd() * Math.PI, px = Math.cos(pa) * w, pz = Math.sin(pa) * w;
+      pos.push(cx - px, 0, cz - pz, cx + px, 0, cz + pz, cx + Math.cos(a) * lean, h, cz + Math.sin(a) * lean);
+    }
+    const geo = new THREE.InstancedBufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(pos.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+    const tuft = new Float32Array(count * 3), r2 = mulberry32(t.map.seed + 17);
+    for (let i = 0; i < count; i++) { tuft[i * 3] = r2() * size; tuft[i * 3 + 1] = r2() * size; tuft[i * 3 + 2] = r2(); }
+    geo.setAttribute('aTuft', new THREE.InstancedBufferAttribute(tuft, 3));
+    geo.instanceCount = count;
+    geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e5);
+
+    const U = this.uniforms = {
+      uHeight: { value: this.hTex }, uInfo: { value: this.iTex },
+      uCam: { value: new THREE.Vector2() }, uCar: { value: new THREE.Vector3(0, -1e4, 0) },
+      uSize: { value: size }, uHalf: { value: t.half }, uCell: { value: t.cell }, uVn: { value: vn },
+      uTime: { value: 0 }, uBladeH: { value: cfg.height || 0.7 },
+    };
+    const mat = this.material = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide });
+    mat.onBeforeCompile = sh => {
+      Object.assign(sh.uniforms, U);
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', `#include <common>
+          uniform sampler2D uHeight; uniform sampler2D uInfo;
+          uniform vec2 uCam; uniform vec3 uCar;
+          uniform float uSize, uHalf, uCell, uVn, uTime, uBladeH;
+          attribute vec3 aTuft;
+          varying vec3 vGCol;
+          float gH(ivec2 c) { return texelFetch(uHeight, clamp(c, ivec2(0), ivec2(int(uVn) - 1)), 0).r; }`)
+        .replace('#include <beginnormal_vertex>', `
+          vec2 org = uCam - uSize * 0.5;
+          vec2 wp = org + mod(aTuft.xy - org, uSize);
+          vec2 gq = (wp + uHalf) / uCell;
+          ivec2 gi = ivec2(floor(gq)); vec2 gf = fract(gq);
+          float h00 = gH(gi), h10 = gH(gi + ivec2(1, 0)), h01 = gH(gi + ivec2(0, 1)), h11 = gH(gi + ivec2(1, 1));
+          float gh = mix(mix(h00, h10, gf.x), mix(h01, h11, gf.x), gf.y);
+          vec4 info = texture2D(uInfo, (gq + 0.5) / uVn);
+          float rnd = aTuft.z;
+          float s = step(rnd, info.a) * (1.0 - smoothstep(0.6, 0.97, length(wp - uCam) / (uSize * 0.5)));
+          // the car squashes the grass it drives over
+          float press = mix(0.2, 1.0, smoothstep(1.3, 3.0, distance(wp, uCar.xz)) + step(3.0, abs(gh - uCar.y)));
+          float sz = s * (0.75 + 0.5 * fract(rnd * 17.31));
+          float ang = fract(rnd * 53.7) * 6.2832, ca = cos(ang), sa = sin(ang);
+          float hgt = position.y;
+          vec3 gp = vec3(ca * position.x - sa * position.z, position.y * uBladeH * min(press, 1.0), sa * position.x + ca * position.z) * sz;
+          float wv = sin(uTime * 1.7 + wp.x * 0.21 + wp.y * 0.17) + 0.45 * sin(uTime * 3.3 + wp.x * 0.6 - wp.y * 0.4);
+          gp.xz += vec2(0.8, 0.45) * wv * 0.09 * hgt * hgt * sz;
+          vec3 objectNormal = normalize(mix(normalize(vec3(h00 - h10, uCell, h00 - h01)), vec3(0.0, 1.0, 0.0), 0.3));
+          vGCol = info.rgb * mix(0.7, 1.25, hgt) * (0.88 + 0.24 * fract(rnd * 7.77))
+                * mix(vec3(1.0), vec3(1.1, 1.06, 0.8), hgt * fract(rnd * 3.31));`)
+        .replace('#include <begin_vertex>', 'vec3 transformed = vec3(wp.x + gp.x, gh + gp.y - 0.04, wp.y + gp.z);');
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vGCol;')
+        .replace('#include <color_fragment>', 'diffuseColor.rgb *= vGCol;')
+        .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);');
+    };
+    this.mesh = new THREE.Mesh(geo, mat);
+    this.mesh.frustumCulled = false;
+    this.mesh.receiveShadow = true;
+  }
+
+  update(time, cam, car) {
+    const U = this.uniforms;
+    U.uTime.value = time;
+    U.uCam.value.set(cam.x, cam.z);
+    U.uCar.value.copy(car);
+  }
+
+  dispose() { this.hTex.dispose(); this.iTex.dispose(); }
 }
