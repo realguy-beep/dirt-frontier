@@ -6,7 +6,7 @@
 
 const LANDMARK_SETS = {
   pine: ['tower', 'jetty'], dunes: ['arch', 'oasis'], frost: ['hut', 'mast'], canyon: ['arch', 'windpump'],
-  moon: ['observatory', 'arch'], autumn: ['windmill', 'stones'], ash: ['watchtower', 'vents'], crags: ['tower', 'stones'],
+  moon: ['observatory', 'arch'], autumn: ['windmill', 'stones'], ash: ['watchtower', 'vents'], crags: ['gorge', 'pillars', 'tower', 'stones'],
 };
 const LM_LIM = 330 * WS;
 
@@ -57,6 +57,8 @@ const SITE_KINDS = {
   stones: { rule: 'flat', r: 10, pad: true, via: 24 },
   oasis: { rule: 'flat', r: 13, pad: true, via: 30, pond: 8 },
   arch: { rule: 'flat', r: 13, onTrail: true },
+  pillars: { rule: 'flat', r: 46, onTrail: true },   // stone forest the trail slaloms through
+  gorge: { rule: 'high', r: 70, onTrail: true },     // the trail cuts a narrow slot through a rock hill
   jetty: { r: 4, via: 28 },
   vents: { r: 4 },
 };
@@ -98,6 +100,7 @@ function planSites(T, rnd) {
 function shapeSites(T) {
   const H = T.heights, vn = T.vn, cell = T.cell, half = T.half;
   for (const s of T.sites) {
+    if (s.kind === 'gorge') { carveGorge(T, s); continue; }
     s.y = T.groundHeight(s.x, s.z);
     if (!s.pad) continue;
     let sum = 0;
@@ -113,6 +116,34 @@ function shapeSites(T) {
       if (s.pond && d < s.pond) H[k] = Math.min(H[k], y - 0.75 * (1 - (d / s.pond) ** 2) - 0.05);
     }
   }
+}
+
+// nearest trail point to a site, moved off checkpoint gates; null if that is on a bridge
+function lmTrailPoint(T, s, gateGap) {
+  const R = T.route, N = R.length;
+  let bi = 0, bd = 1e18;
+  for (let i = 0; i < N; i++) { const d = (R[i].x - s.x) ** 2 + (R[i].z - s.z) ** 2; if (d < bd) { bd = d; bi = i; } }
+  for (let t = 0; t < 60 && T.checkpoints.some(c => (c.x - R[bi].x) ** 2 + (c.z - R[bi].z) ** 2 < gateGap * gateGap); t++) bi = (bi + 3) % N;
+  return T.bridgeFlag[bi] ? null : bi;
+}
+
+// a craggy rock hill raised around a stretch of trail, which runs through it in a slot ~20 m wide:
+// the one chokepoint every lap has to thread
+function carveGorge(T, s) {
+  const bi = lmTrailPoint(T, s, 40);
+  if (bi === null) return;
+  const p = T.route[bi], H = T.heights, vn = T.vn, cell = T.cell, half = T.half, n = T.noise, RG = s.r;
+  s.x = p.x; s.z = p.z; s.y = p.h;
+  const i0 = Math.max(0, Math.floor((p.x - RG + half) / cell)), i1 = Math.min(T.seg, Math.ceil((p.x + RG + half) / cell));
+  const j0 = Math.max(0, Math.floor((p.z - RG + half) / cell)), j1 = Math.min(T.seg, Math.ceil((p.z + RG + half) / cell));
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    const k = j * vn + i, x = -half + i * cell, z = -half + j * cell, dc = Math.hypot(x - p.x, z - p.z);
+    if (dc > RG) continue;
+    const rd = T.roadDist[k], wall = rd < 17 ? smoothstep(9.5, 15, rd) : 1;   // sheer sides from ~10 m off the trail
+    const top = 15 + n.ridged(x * 0.03, z * 0.03, 2) * 9;                      // jagged crest
+    H[k] = Math.max(H[k], p.h + top * wall * (1 - smoothstep(RG * 0.6, RG, dc)) - 1);
+  }
+  s.built = true;
 }
 
 // ---------- model helpers (vertex-coloured parts merged into one mesh) ----------
@@ -183,6 +214,33 @@ const LM_BUILD = {
     cozyPart(L, new THREE.TorusGeometry(1, 0.06, 5, 20).rotateX(Math.PI / 2).scale(0.85, 1, 2.2), 0xc8402a, 3.2, 0.1, 10);
     cozyPart(L, new THREE.BoxGeometry(1.4, 0.08, 0.4), wood, 3.2, -0.05, 10);
     lmBeam(L, 3.0, 0, 10.5, 4.2, 0.4, 12.4, 0.04, wood);   // an oar
+  },
+
+  // a stone forest: tall stacked-slab pillars crowding both sides of the trail, blocking the view ahead
+  pillars(ctx, s, T) {
+    const bi = lmTrailPoint(T, s, 30);
+    if (bi === null) return false;
+    const R = T.route, N = R.length, p = R[bi];
+    s.x = p.x; s.z = p.z; s.y = T.groundHeight(p.x, p.z); s.yaw = 0;
+    const near = [];
+    for (let k = -40; k <= 40; k++) near.push(R[(bi + k + N) % N]);
+    const { L, rnd } = ctx, cols = [0x948e82, 0xaaa396, 0x7a756c, 0xbab3a6], taken = [];
+    for (let t = 0, made = 0; t < 400 && made < 48; t++) {
+      const a = rnd() * 6.283, d = 6 + Math.sqrt(rnd()) * (s.r - 6), x = Math.cos(a) * d, z = Math.sin(a) * d;
+      if (near.some(q => (q.x - s.x - x) ** 2 + (q.z - s.z - z) ** 2 < 6 * 6)) continue;   // keep the trail open
+      if (taken.some(([px, pz]) => (px - x) ** 2 + (pz - z) ** 2 < 4.5 * 4.5)) continue;
+      taken.push([x, z]);
+      const g = ctx.groundAt(x, z), hgt = 5 + rnd() * 10, w = 1.6 + rnd() * 1.8, layers = 2 + Math.floor(rnd() * 3);
+      for (let l = 0, y = g - 1; l < layers; l++) {
+        const lh = (hgt + 1) / layers, sw = w * (1 - l * 0.12) * (0.85 + rnd() * 0.3);
+        // faceted, slightly tapering drums, each a touch off-centre like weathered stacked stone
+        const drum = new THREE.CylinderGeometry(sw * 0.42, sw * 0.5, lh, 5 + Math.floor(rnd() * 3)).scale(1, 1, 0.75 + rnd() * 0.4);
+        cozyPart(L, drum, cols[Math.floor(rnd() * 4)], x + (rnd() - 0.5) * 0.5, y + lh / 2, z + (rnd() - 0.5) * 0.5, rnd() * 3, (rnd() - 0.5) * 0.08, (rnd() - 0.5) * 0.08);
+        y += lh;
+      }
+      ctx.obstacle(x, z, w * 0.55, g + hgt);
+      made++;
+    }
   },
 
   arch(ctx, s, T) {

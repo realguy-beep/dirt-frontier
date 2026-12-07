@@ -20,6 +20,9 @@ function duneColor(o, h, s, x, z, n, P) {
   o.lerp(P.rock, smoothstep(0.42, 0.65, s));
 }
 
+// 0..1 where Granite Crags' bare rock slabs break through (in map units, before the world scale)
+function cragSlab(x, z, n) { return smoothstep(0.25, 0.42, n.fbm(x * 0.009 + 31, z * 0.009 - 12, 2)); }
+
 const DESERT_PROPS = [
   { kind: 'cactus', count: 380, maxSlope: 0.3, avoidRoad: 8, scale: [0.7, 1.4], cluster: -0.2, collide: true },
   { kind: 'rock', count: 260, maxSlope: 0.8, avoidRoad: 8, scale: [0.6, 2.6], color: 0x9a7452, collide: true },
@@ -261,24 +264,26 @@ MAPS.push(
   },
   {
     id: 'crags', name: 'Granite Crags', tag: 'Boulders · Shards · Crawling',
-    desc: 'A shattered granite upland littered with boulders, split shards, slabs and spires. Crawl it or wreck it.',
+    desc: 'A shattered granite upland: thread the stone forest, squeeze through the gorge, pick a line through boulders, shards, slabs and spires.',
     seed: 6161, trailRocks: 2.6,
-    thumb: 'linear-gradient(170deg,#8fb0c8 0%,#dfe4e2 44%,#8a8678 45%,#4a4640 100%)',
+    thumb: 'linear-gradient(170deg,#b8cad6 0%,#eef0ee 44%,#9a958a 45%,#5a564e 100%)',
+    // one granite hue in many values; green and blue held back for grass and the tarn
     env: {
-      skyTop: 0x5a86b8, skyHorizon: 0xe8e2d4, skyBottom: 0x8a8070, sunDir: [0.45, 0.42, -0.5], sunColor: 0xffe6c4,
-      sunIntensity: 3.0, hemiSky: 0xdce6f0, hemiGround: 0x5a5448, hemiIntensity: 1.0, fogDensity: 0.0022,
+      skyTop: 0x6a92bc, skyHorizon: 0xf2eee8, skyBottom: 0x9a9488, sunDir: [0.45, 0.42, -0.5], sunColor: 0xffe8cc,
+      sunIntensity: 3.0, hemiSky: 0xe4ecf2, hemiGround: 0x5e5a50, hemiIntensity: 1.0, fogDensity: 0.0027,   // pale haze makes it read huge
       exposure: 0.92, night: false, stars: 0, envIntensity: 0.85,
     },
-    water: { level: -12, color: 0x3a6a72 },
+    water: { level: -12, color: 0x3a7a86 },
     friction: 1.05, rolling: 1.15,
-    dust: 0x8a8478, track: 0x3a362e, trackAlpha: 0.4, dustAmount: 0.9,
-    palette: { grassA: 0x6a7a3a, grassB: 0x9a9a5a, gravel: 0x9a948a, granite: 0x7a766e, dark: 0x4a463e, sand: 0xb8ae98, road: 0x8a8070 },
+    dust: 0x9a958a, track: 0x3a362e, trackAlpha: 0.4, dustAmount: 0.9,
+    palette: { grassA: 0x6a7a3a, grassB: 0x8e9450, gravel: 0x9a958a, slab: 0xb4afa4, granite: 0x86827a, dark: 0x55514a, sand: 0xc4bcaa, road: 0x8e877a },
     grass: { density: 0.45, height: 0.55, tint: 0x8a9050, flowers: { density: 0.3, colors: [0xfff6ee, 0xc8a0ff, 0xffd23a, 0xff9a6a] } },   // grass shader wants 4
     height(x, z, n) {
       // knobbly granite hills with ridges, tors and a tarn
       let h = n.fbm(x * 0.0016, z * 0.0016, 4) * 42;
       h += n.ridged(x * 0.004 + 11, z * 0.004 - 7, 3) * 16;
       h += n.fbm(x * 0.011, z * 0.011, 3) * 3.5;
+      h += cragSlab(x, z, n) * 3;   // bare granite slabs swell out of the turf
       const dx = x + 140, dz = z - 170;
       h -= 30 * Math.exp(-(dx * dx + dz * dz) / (95 * 95));
       return h;
@@ -288,6 +293,7 @@ MAPS.push(
       o.copy(P.grassA).lerp(P.grassB, v);
       const g = n.noise2(x * 0.03 + 5, z * 0.03);
       if (g > 0.1) o.lerp(P.gravel, Math.min(0.8, (g - 0.1) * 1.5));
+      o.lerp(P.slab, cragSlab(x / WS, z / WS, n) * 0.9);   // two-tone ground: pale slab islands in green turf
       o.lerp(P.granite, smoothstep(0.16, 0.34, s));
       o.lerp(P.dark, smoothstep(0.45, 0.7, s) * 0.5);
       if (wl !== null) o.lerp(P.sand, 1 - smoothstep(wl + 0.4, wl + 2.4, h));
