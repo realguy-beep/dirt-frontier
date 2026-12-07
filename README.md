@@ -34,7 +34,7 @@ Gamepads work too: RT throttle, LT brake, left stick steer, A handbrake, X nitro
 - **7 maps + Random World:** Pine Valley (forest and lake), Amber Dunes (desert), Frostpeak Pass (snow and ice, falling snow), Redstone Canyon (sunset mesas), Moonlit Dunes (night, headlights), Autumn Highlands (fall forest, river), Ashfall Badlands (volcano, lava pools). **Random World** generates brand-new terrain, biome and sun position from a random seed; click it again for another world.
 - **3 modes:**
   - **Free Roam:** stunt scoring (air time, flips, rolls, spins).
-  - **Checkpoint Rush:** a timed lap through 10 gates. Best times are saved per map and vehicle.
+  - **Checkpoint Rush:** a timed lap through 10 gates. Best times are saved per map and vehicle. Pick a rival car under the mode buttons to race an AI driver (or none to race the clock); beating it pays +150 credits.
   - **Expedition:** open-world deliveries. Stop inside a teal outpost ring to take a job, then haul the cargo to another outpost. Fragile cargo loses value when you crash or land hard, and arriving fast earns a bonus. Find the purple viewpoints on hilltops for extra credits.
 - **Bridges:** wooden plank bridges (steel ones in the desert, canyon, snow, moon and volcano biomes) carry the trail over rivers, lakes, lava and deep gaps. Most maps have a few; some Random Worlds have none.
 - **Look:** a soft, painterly open-world style: smooth, big rolling hills on every map (dunes, snow, canyon and volcano included), lush grass that sways in the wind and flattens under your tyres, fluffy round trees, mossy boulders, layered hazy hills on the horizon, puffy clouds and a warm colour grade. Switch to *Realistic* under Graphics for the older grainy ground and faceted trees. Grass is drawn on Quality and Performance; Low-end PC skips it.
@@ -47,6 +47,7 @@ Gamepads work too: RT throttle, LT brake, left stick steer, A handbrake, X nitro
 
 ## Files
 - `js/physics.js`: vehicle physics (raycast suspension, tyre friction circle, anti-roll bars, hull collisions, water, air control)
+- `js/rival.js`: AI rival driver for Checkpoint Rush
 - `js/terrain.js`: procedural heightfield, painterly ground shader, carved trail, bridges, trees and rocks, horizon hills, obstacle collisions
 - `js/vehicles.js`: vehicle stats, procedural 3D models and drivers
 - `js/maps.js`: biome definitions

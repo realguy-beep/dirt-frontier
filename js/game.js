@@ -72,6 +72,9 @@
   state.mapIdx = clamp(state.mapIdx | 0, 0, MAPS.length - 1);
   state.vehIdx = clamp(state.vehIdx | 0, 0, VEHICLES.length - 1);
   if (!['free', 'race', 'exp'].includes(state.mode)) state.mode = 'free';
+  state.rivalIdx = store.get('rival', 0);   // -1 = race alone
+  if (!(state.rivalIdx >= -1 && state.rivalIdx < VEHICLES.length)) state.rivalIdx = -1;
+  let rival = null;
   state.randSeed = store.get('randSeed', 0) || newSeed();
   // every hand-made map gets a randomly planned trail, kept until you ask for a new one
   state.trails = store.get('trails', {});
@@ -441,6 +444,8 @@
       $('mapList').appendChild(b);
     });
     document.querySelectorAll('#modeSeg button').forEach(b => b.classList.toggle('on', b.dataset.mode === state.mode));
+    $('rivalSeg').style.display = state.mode === 'race' ? '' : 'none';
+    $('rivalBtn').textContent = state.rivalIdx < 0 ? 'Rival: none · race the clock' : 'Rival: ' + VEHICLES[state.rivalIdx].name + ' · click to change';
     document.querySelectorAll('#qualSeg button').forEach(b => b.classList.toggle('on', b.dataset.q === state.quality));
     document.querySelectorAll('#lookSeg button').forEach(b => b.classList.toggle('on', b.dataset.look === state.look));
     refreshGarage();
@@ -463,7 +468,25 @@
     if (state.look === b.dataset.look) return;
     state.look = b.dataset.look; store.set('look', state.look); applyLook(); refreshMenu();
   });
+  $('rivalBtn').onclick = () => { state.rivalIdx = (state.rivalIdx + 2) % (VEHICLES.length + 1) - 1; store.set('rival', state.rivalIdx); refreshMenu(); };
   $('btnDrive').onclick = () => startRun();
+
+  function removeRival() {
+    if (rival) rival.v.dispose(scene);
+    rival = null;
+  }
+  // the rival lines up beside the player at the start gate
+  function spawnRival() {
+    removeRival();
+    if (state.mode !== 'race' || state.rivalIdx < 0) return;
+    const def = VEHICLES[state.rivalIdx], map = MAPS[state.mapIdx];
+    const paint = def.colors[def.id === vehicle.def.id ? 1 : 0] ?? def.colors[0];
+    const v = new Vehicle(def, terrain, map, { paint, night: map.env.night });
+    applyEnvIntensity(v.group); toyPaint(v); scene.add(v.group);
+    rival = new Rival(v, terrain);
+    const cp = terrain.checkpoints[0];
+    v.resetAt(cp.x + cp.dir.z * 5, cp.z - cp.dir.x * 5, Math.atan2(cp.dir.x, cp.dir.z));
+  }
 
   function showMenu() {
     state.phase = 'menu';
@@ -474,6 +497,7 @@
     $('pause').classList.add('hidden');
     $('finish').classList.add('hidden');
     arrow.visible = false;
+    removeRival();
     refreshMenu();
     updateCheckpointVisibility();
     if (vehicle) placeAtCheckpoint(0);
@@ -495,6 +519,7 @@
     vehicle.pressure = 1; mudState.warned = false; mudState.stuck = 0;
     drownTimer = 0;
     race.next = 1; race.time = 0; race.lastCp = 0;
+    spawnRival();
     camState.init = false;
     upsideTimer = 0;
     helpTimer = 12;
@@ -520,9 +545,11 @@
     const best = store.get(key, null);
     const isBest = best === null || race.time < best;
     if (isBest) store.set(key, race.time);
-    const earned = 250 + (isBest ? 100 : 0);
+    const won = rival ? !rival.done : null;
+    const earned = 250 + (isBest ? 100 : 0) + (won ? 150 : 0);
     addCredits(earned);
-    $('finishCredits').textContent = '+' + earned + ' credits for the garage';
+    $('finishTitle').textContent = won === null ? 'FINISH!' : won ? 'YOU WIN!' : '2ND PLACE';
+    $('finishCredits').textContent = '+' + earned + ' credits for the garage' + (won ? ' (incl. +150 for the win)' : '');
     $('finishTime').textContent = fmtTime(race.time);
     $('finishBest').textContent = isBest ? (best === null ? 'First time set!' : 'NEW BEST! (was ' + fmtTime(best) + ')') : 'Best: ' + fmtTime(best);
     $('finish').classList.remove('hidden');
@@ -651,6 +678,14 @@
         c.beginPath(); c.arc(half + px, half + py, idx === race.next ? 6 : 4, 0, Math.PI * 2);
         c.fillStyle = col; c.fill();
         c.lineWidth = 2; c.strokeStyle = 'rgba(0,0,0,0.6)'; c.stroke();
+      }
+      if (rival) {   // rival: red dot, pinned to the edge when out of view
+        const dx = rival.v.pos.x - v.pos.x, dz = rival.v.pos.z - v.pos.z, cs = Math.cos(rot), sn = Math.sin(rot);
+        let px = (dx * cs - dz * sn) * scale, py = (dx * sn + dz * cs) * scale;
+        const d = Math.hypot(px, py), maxd = half - 8;
+        if (d > maxd) { px *= maxd / d; py *= maxd / d; }
+        c.beginPath(); c.arc(half + px, half + py, 5, 0, Math.PI * 2);
+        c.fillStyle = '#ff3b30'; c.fill(); c.lineWidth = 2; c.strokeStyle = '#fff'; c.stroke();
       }
     }
     // expedition markers
@@ -1093,6 +1128,13 @@
     }
     if (state.phase !== 'playing') return;
     race.time += dt;
+    if (rival && !rival.done) {
+      const rc = terrain.checkpoints[rival.next], rp = rival.v.pos;
+      if ((rp.x - rc.x) ** 2 + (rp.z - rc.z) ** 2 < 8.5 * 8.5) {
+        if (rival.next === 0) { rival.done = true; popup('RIVAL FINISHED', 'the ' + rival.v.def.name + ' got there first', true); }
+        else rival.next = (rival.next + 1) % K;
+      }
+    }
     const cp = terrain.checkpoints[race.next];
     const v = vehicle;
     const dx = v.pos.x - cp.x, dz = v.pos.z - cp.z, dy = v.pos.y - cp.y;
@@ -1168,9 +1210,11 @@
     if (state.phase !== 'paused') {
       acc += dt;
       let steps = 0;
-      while (acc >= PHYS_DT && steps < 40) { vehicle.step(PHYS_DT, inp); acc -= PHYS_DT; steps++; }
+      const rin = rival && rival.drive(dt, state.phase !== 'playing');
+      while (acc >= PHYS_DT && steps < 40) { vehicle.step(PHYS_DT, inp); if (rival) rival.v.step(PHYS_DT, rin); acc -= PHYS_DT; steps++; }
       if (steps >= 40) acc = 0;
       vehicle.syncVisual(dt, acc / PHYS_DT);
+      if (rival) { rival.v.syncVisual(dt, acc / PHYS_DT); rival.v.events.length = 0; }
       updateRace(dt);
       if (state.mode === 'exp' && state.phase === 'playing') expedition.update(dt, vehicle);
       crate.visible = state.mode === 'exp' && !!expedition.job;
@@ -1238,5 +1282,5 @@
   requestAnimationFrame(t => { last = t; frame(t); });
 
   // debug hook for testing in the console
-  window.__game = { state, drag, camera, dynRes, radio, get expedition() { return expedition; }, menuCam, addCredits, get vehicle() { return vehicle; }, get terrain() { return terrain; }, race, keys, startRun, showMenu };
+  window.__game = { state, drag, camera, dynRes, radio, get expedition() { return expedition; }, menuCam, addCredits, get vehicle() { return vehicle; }, get terrain() { return terrain; }, get rival() { return rival; }, race, keys, startRun, showMenu };
 })();
