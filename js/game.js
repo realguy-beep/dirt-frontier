@@ -855,7 +855,7 @@
     }
     else if (code === 'KeyX' && state.mode === 'exp') expedition.abandon();
     else if (code === 'KeyT') respawnCheckpoint();
-    else if (code === 'KeyC') { state.camMode = (state.camMode + 1) % 6; camState.init = false; popup(['Chase cam', 'Far cam', 'Hood cam', 'Cinematic cam', 'Driver seat cam', 'Drone cam'][state.camMode]); }
+    else if (code === 'KeyC') { state.camMode = (state.camMode + 1) % 6; camState.init = false; popup(['Chase cam', 'Far cam', 'Hood cam', 'Cinematic cam', 'Driver seat cam', 'Drone cam'][state.camMode], state.camMode === 5 ? 'WASD fly · E/Q up/down · Shift fast · drag to look · C to land' : undefined); }
     else if (code === 'KeyF') { $('fps').classList.toggle('hidden'); }
     else if (code === 'KeyH') { const h = $('help'); h.classList.toggle('hidden'); h.classList.remove('fade'); helpTimer = 0; }
     else if (code === 'KeyM') { state.muted = !state.muted; store.set('muted', state.muted); audio.setMuted(state.muted); $('optSound').checked = !state.muted; popup(state.muted ? 'Sound off' : 'Sound on'); }
@@ -902,6 +902,10 @@
     input.pitch = input.padPitch ? input.padPitch : up - down;
     input.yaw = steer;
     input.locked = state.phase !== 'playing';
+    if (state.camMode === 5) {   // keys fly the drone; the car sits on its handbrake
+      input.throttle = input.brake = input.steer = input.roll = input.pitch = input.yaw = 0;
+      input.nitro = input.deflate = input.inflate = false; input.handbrake = true;
+    }
     return input;
   }
 
@@ -919,6 +923,7 @@
 
   // ---------- camera ----------
   const camState = { init: false, yaw: 0, pos: new THREE.Vector3(), look: new THREE.Vector3(), fov: 62 };
+  const drone = { yaw: 0, vel: new THREE.Vector3() };
   const menuCam = { angle: 0 };
   const _cTmp = new THREE.Vector3(), _cFwd = new THREE.Vector3(), _cQ = new THREE.Quaternion(), _cLook = new THREE.Vector3();
   const _cEul = new THREE.Euler(), _cQ2 = new THREE.Quaternion();
@@ -931,7 +936,7 @@
 
   function updateCamera(dt) {
     const v = vehicle, def = v.def, cam = def.cam;
-    if (!drag.active) {
+    if (!drag.active && state.camMode !== 5) {   // the drone keeps where you pointed it
       drag.idle += dt;
       if (drag.idle > 1.5) { drag.yaw *= Math.exp(-3 * dt); drag.pitch *= Math.exp(-3 * dt); }
     }
@@ -989,16 +994,28 @@
       return;
     }
     camState.yaw = lerpAngle(camState.yaw, targetYaw, camState.init ? 1 - Math.exp(-2.6 * dt) : 1);
-    if (mode === 5) { // drone: high behind, floaty, looking down a little ahead of the car
-      const yaw = camState.yaw + drag.yaw, up = 20 + drag.pitch * 12;
-      _cTmp.set(v.rpos.x - Math.sin(yaw) * 16, v.rpos.y + up, v.rpos.z - Math.cos(yaw) * 16);
-      clampCamAboveGround(_cTmp, 8);
-      camera.position.lerp(_cTmp, camState.init ? 1 - Math.exp(-2.2 * dt) : 1);
-      _cLook.set(v.rpos.x + v.vel.x * 0.4, v.rpos.y, v.rpos.z + v.vel.z * 0.4);
-      if (!camState.init) camState.look.copy(_cLook); else camState.look.lerp(_cLook, 1 - Math.exp(-4 * dt));
-      camera.lookAt(camState.look);
+    if (mode === 5) { // drone: fly it with WASD, E/Q up and down, Shift fast, drag to look; the car waits
+      if (!camState.init) {   // take off from above and behind the car, facing the same way
+        drone.yaw = camState.yaw; drag.yaw = 0; drag.pitch = 0.3;
+        drone.vel.set(0, 0, 0);
+        camState.pos.set(v.rpos.x - Math.sin(drone.yaw) * 10, v.rpos.y + 8, v.rpos.z - Math.cos(drone.yaw) * 10);
+      }
+      const yaw = drone.yaw + drag.yaw * 1.5, pitch = -drag.pitch * 1.2;
+      const fwd = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
+      const side = (keys.KeyA || keys.ArrowLeft ? 1 : 0) - (keys.KeyD || keys.ArrowRight ? 1 : 0);
+      const lift = (keys.KeyE ? 1 : 0) - (keys.KeyQ ? 1 : 0), top = keys.ShiftLeft || keys.ShiftRight ? 40 : 14;
+      _cTmp.set(Math.sin(yaw) * fwd + Math.cos(yaw) * side, lift, Math.cos(yaw) * fwd - Math.sin(yaw) * side).multiplyScalar(top);
+      drone.vel.lerp(_cTmp, 1 - Math.exp(-3 * dt));   // eases in and out like a real drone
+      camState.pos.addScaledVector(drone.vel, dt);
+      camState.pos.x = clamp(camState.pos.x, -WORLD_SIZE / 2, WORLD_SIZE / 2);
+      camState.pos.z = clamp(camState.pos.z, -WORLD_SIZE / 2, WORLD_SIZE / 2);
+      camState.pos.y = Math.min(camState.pos.y, v.rpos.y + 150);
+      clampCamAboveGround(camState.pos, 1.5);
+      camera.position.copy(camState.pos);
+      _cEul.set(pitch, yaw + Math.PI, 0, 'YXZ');
+      camera.quaternion.setFromEuler(_cEul);
       camState.init = true;
-      camera.fov = 58; camera.updateProjectionMatrix();
+      camera.fov = 65; camera.updateProjectionMatrix();
       return;
     }
     const far = mode === 1 ? 1.6 : 1;

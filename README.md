@@ -19,7 +19,7 @@ If it runs slowly: pick **Performance** (or **Low-end PC** for older laptops / I
 | In the air: W/S, A/D, Q/E | Flip, spin, barrel roll |
 | R | Flip upright |
 | T | Back to checkpoint |
-| C | Change camera (chase / far / hood / cinematic / driver seat / drone; drag to look around the cabin) |
+| C | Change camera (chase / far / hood / cinematic / driver seat / drone; drag to look around the cabin. Drone: WASD fly, E/Q up/down, Shift fast, drag to look, the car waits) |
 | M | Mute · Esc: pause · H: hide help · F: FPS counter |
 | Z (hold) | Let air out of the tyres (for mud, sand, snow bogs) |
 | V (hold) | Pump the tyres back up |
