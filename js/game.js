@@ -855,7 +855,7 @@
     }
     else if (code === 'KeyX' && state.mode === 'exp') expedition.abandon();
     else if (code === 'KeyT') respawnCheckpoint();
-    else if (code === 'KeyC') { state.camMode = (state.camMode + 1) % 5; camState.init = false; popup(['Chase cam', 'Far cam', 'Hood cam', 'Cinematic cam', 'Driver seat cam'][state.camMode]); }
+    else if (code === 'KeyC') { state.camMode = (state.camMode + 1) % 6; camState.init = false; popup(['Chase cam', 'Far cam', 'Hood cam', 'Cinematic cam', 'Driver seat cam', 'Drone cam'][state.camMode]); }
     else if (code === 'KeyF') { $('fps').classList.toggle('hidden'); }
     else if (code === 'KeyH') { const h = $('help'); h.classList.toggle('hidden'); h.classList.remove('fade'); helpTimer = 0; }
     else if (code === 'KeyM') { state.muted = !state.muted; store.set('muted', state.muted); audio.setMuted(state.muted); $('optSound').checked = !state.muted; popup(state.muted ? 'Sound off' : 'Sound on'); }
@@ -989,6 +989,18 @@
       return;
     }
     camState.yaw = lerpAngle(camState.yaw, targetYaw, camState.init ? 1 - Math.exp(-2.6 * dt) : 1);
+    if (mode === 5) { // drone: high behind, floaty, looking down a little ahead of the car
+      const yaw = camState.yaw + drag.yaw, up = 20 + drag.pitch * 12;
+      _cTmp.set(v.rpos.x - Math.sin(yaw) * 16, v.rpos.y + up, v.rpos.z - Math.cos(yaw) * 16);
+      clampCamAboveGround(_cTmp, 8);
+      camera.position.lerp(_cTmp, camState.init ? 1 - Math.exp(-2.2 * dt) : 1);
+      _cLook.set(v.rpos.x + v.vel.x * 0.4, v.rpos.y, v.rpos.z + v.vel.z * 0.4);
+      if (!camState.init) camState.look.copy(_cLook); else camState.look.lerp(_cLook, 1 - Math.exp(-4 * dt));
+      camera.lookAt(camState.look);
+      camState.init = true;
+      camera.fov = 58; camera.updateProjectionMatrix();
+      return;
+    }
     const far = mode === 1 ? 1.6 : 1;
     const dist = cam.dist * far, hgt = cam.height * far;
     const yaw = camState.yaw + drag.yaw;
