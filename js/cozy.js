@@ -90,7 +90,7 @@ function buildCozyProps(T) {
   };
   const findSpot = (dMin, dMax, flat, sep) => {
     for (let k = 0; k < 400; k++) {
-      const x = (rnd() * 2 - 1) * 420, z = (rnd() * 2 - 1) * 420, d = trailDist(x, z);
+      const x = (rnd() * 2 - 1) * 420 * WS, z = (rnd() * 2 - 1) * 420 * WS, d = trailDist(x, z);
       if (d < dMin || d > dMax || !dryAt(x, z) || nearCp(x, z, 40) || T.mudAt(x, z) > 0.01) continue;
       T.getNormal(x, z, nrm);
       if (nrm.y < flat - (k / 400) * 0.05) continue;   // accept a little more slope if flat ground is scarce
@@ -267,7 +267,7 @@ class Critters {
     mesh.frustumCulled = false;
     const r = mulberry32(this.t.map.seed + 3);
     this.birds = { mesh, per, flocks: Array.from({ length: flocks }, () => ({
-      cx: (r() * 2 - 1) * 300, cz: (r() * 2 - 1) * 300, rad: 110 + r() * 120, y: 75 + r() * 45, a: r() * 6.3, sp: (0.05 + r() * 0.04) * (r() < 0.5 ? -1 : 1),
+      cx: (r() * 2 - 1) * 300 * WS, cz: (r() * 2 - 1) * 300 * WS, rad: 110 + r() * 120, y: 75 + r() * 45, a: r() * 6.3, sp: (0.05 + r() * 0.04) * (r() < 0.5 ? -1 : 1),
     })) };
     this.add(mesh);
   }

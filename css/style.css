@@ -314,3 +314,11 @@ kbd { background: rgba(120, 80, 40, 0.1); border-color: rgba(120, 80, 40, 0.25);
 .radio-add { color: var(--accent); }
 .opt { color: var(--muted); font-weight: 700; }
 .radio-ctl button, .modal .radio-ctl button { white-space: nowrap; }
+
+/* speed blur: the screen edges smear as you go fast (opacity driven by speed in game.js) */
+#speedBlur {
+  position: fixed; inset: 0; pointer-events: none; z-index: 5; opacity: 0;
+  backdrop-filter: blur(7px); -webkit-backdrop-filter: blur(7px);
+  -webkit-mask-image: radial-gradient(ellipse at 50% 55%, transparent 38%, #000 82%);
+  mask-image: radial-gradient(ellipse at 50% 55%, transparent 38%, #000 82%);
+}

@@ -1286,6 +1286,11 @@
     audio.update(vehicle.rpm, vehicle.throttle, slip * Math.min(1, vehicle.speed / 4), vehicle.speed, active, vehicle.nitroActive, vehicle.def.sound);
     audio.updateAmbience(state.phase === 'paused' ? 0.4 : 1, radio.station.id !== 'off');
 
+    // speed blur on the screen edges, from about 65 km/h up (not in the drone or cockpit views)
+    const blur = state.phase === 'playing' && state.camMode !== 5 && state.camMode !== 4
+      ? Math.round(smoothstep(18, 38, Math.abs(vehicle.speedFwd)) * 20) / 20 : 0;
+    if (blur !== state.blur) { state.blur = blur; $('speedBlur').style.opacity = blur; }
+
     // HUD
     if (state.phase !== 'menu') {
       hudTimer -= dt;

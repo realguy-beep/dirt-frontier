@@ -259,13 +259,55 @@ MAPS.push(
       { kind: 'shrub', count: 240, maxSlope: 0.3, avoidRoad: 4, scale: [0.4, 0.9], color: 0x4a4a2a },
     ],
   },
+  {
+    id: 'crags', name: 'Granite Crags', tag: 'Boulders · Shards · Crawling',
+    desc: 'A shattered granite upland littered with boulders, split shards, slabs and spires. Crawl it or wreck it.',
+    seed: 6161, trailRocks: 2.6,
+    thumb: 'linear-gradient(170deg,#8fb0c8 0%,#dfe4e2 44%,#8a8678 45%,#4a4640 100%)',
+    env: {
+      skyTop: 0x5a86b8, skyHorizon: 0xe8e2d4, skyBottom: 0x8a8070, sunDir: [0.45, 0.42, -0.5], sunColor: 0xffe6c4,
+      sunIntensity: 3.0, hemiSky: 0xdce6f0, hemiGround: 0x5a5448, hemiIntensity: 1.0, fogDensity: 0.0022,
+      exposure: 0.92, night: false, stars: 0, envIntensity: 0.85,
+    },
+    water: { level: -12, color: 0x3a6a72 },
+    friction: 1.05, rolling: 1.15,
+    dust: 0x8a8478, track: 0x3a362e, trackAlpha: 0.4, dustAmount: 0.9,
+    palette: { grassA: 0x6a7a3a, grassB: 0x9a9a5a, gravel: 0x9a948a, granite: 0x7a766e, dark: 0x4a463e, sand: 0xb8ae98, road: 0x8a8070 },
+    grass: { density: 0.45, height: 0.55, tint: 0x8a9050, flowers: { density: 0.3, colors: [0xfff6ee, 0xc8a0ff, 0xffd23a, 0xff9a6a] } },   // grass shader wants 4
+    height(x, z, n) {
+      // knobbly granite hills with ridges, tors and a tarn
+      let h = n.fbm(x * 0.0016, z * 0.0016, 4) * 42;
+      h += n.ridged(x * 0.004 + 11, z * 0.004 - 7, 3) * 16;
+      h += n.fbm(x * 0.011, z * 0.011, 3) * 3.5;
+      const dx = x + 140, dz = z - 170;
+      h -= 30 * Math.exp(-(dx * dx + dz * dz) / (95 * 95));
+      return h;
+    },
+    color(o, h, s, x, z, n, P, wl) {
+      const v = n.noise2(x * 0.014, z * 0.014) * 0.5 + 0.5;
+      o.copy(P.grassA).lerp(P.grassB, v);
+      const g = n.noise2(x * 0.03 + 5, z * 0.03);
+      if (g > 0.1) o.lerp(P.gravel, Math.min(0.8, (g - 0.1) * 1.5));
+      o.lerp(P.granite, smoothstep(0.16, 0.34, s));
+      o.lerp(P.dark, smoothstep(0.45, 0.7, s) * 0.5);
+      if (wl !== null) o.lerp(P.sand, 1 - smoothstep(wl + 0.4, wl + 2.4, h));
+    },
+    props: [
+      { kind: 'rock', shape: 'round', count: 1800, maxSlope: 0.9, avoidRoad: 7, scale: [0.5, 3.6], color: 0x8a867c, moss: 0x6a7a3a, collide: true },
+      { kind: 'rock', shape: 'sharp', count: 1500, maxSlope: 0.9, avoidRoad: 7, scale: [0.4, 2.8], color: 0x7e7a72, collide: true },
+      { kind: 'rock', shape: 'slab', count: 1100, maxSlope: 0.7, avoidRoad: 7, scale: [0.5, 3.0], color: 0x928c80, moss: 0x6a7a3a, collide: true },
+      { kind: 'rock', shape: 'spire', count: 380, maxSlope: 0.5, avoidRoad: 10, scale: [0.7, 2.4], color: 0x76726a, collide: true },
+      { kind: 'shrub', count: 520, maxSlope: 0.45, avoidRoad: 4, scale: [0.5, 1.1], color: 0x5a6a2e },
+      { kind: 'pine', count: 260, maxSlope: 0.3, avoidRoad: 9, scale: [0.7, 1.3], cluster: 0.1, color: 0x34502e, collide: true },
+    ],
+  },
 );
 
 // what the bog patches are made of on each biome
 const MUD_TYPES = {
   pine: { name: 'mud', color: 0x2e2216 }, dunes: { name: 'soft sand', color: 0xc89a5a }, frost: { name: 'deep snow', color: 0xc4ceda },
   canyon: { name: 'clay mud', color: 0x5a2a18 }, moon: { name: 'soft sand', color: 0x8a6a48 }, autumn: { name: 'mud', color: 0x2e1e10 },
-  ash: { name: 'ash bog', color: 0x141010 },
+  ash: { name: 'ash bog', color: 0x141010 }, crags: { name: 'loose scree', color: 0x5a564c },
 };
 for (const m of MAPS) m.mud = MUD_TYPES[m.id] || MUD_TYPES.pine;
 

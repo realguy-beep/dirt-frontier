@@ -31,7 +31,8 @@ Gamepads work too: RT throttle, LT brake, left stick steer, A handbrake, X nitro
 
 ## Content
 - **7 vehicles:** Trailhawk 4x4, Goliath monster truck (4-wheel steering), Sandviper dune buggy (RWD), Rally Raider (AWD), Ironhide 6x6, Highway Hauler (a hand-painted lorry with a wooden cargo bed, horns and tassels) and Pebble (a round bubble rover on fat balloon tyres). Each has its own handling, six paint colours and a driver you can see through the windows, who looks into turns and works the wheel.
-- **7 maps + Random World:** Pine Valley (forest and lake), Amber Dunes (desert), Frostpeak Pass (snow and ice, falling snow), Redstone Canyon (sunset mesas), Moonlit Dunes (night, headlights), Autumn Highlands (fall forest, river), Ashfall Badlands (volcano, lava pools). **Random World** generates brand-new terrain, biome and sun position from a random seed; click it again for another world.
+- **8 big maps (about 1.5 km across) + Random World:** Pine Valley (forest and lake), Amber Dunes (desert), Frostpeak Pass (snow and ice, falling snow), Redstone Canyon (sunset mesas), Moonlit Dunes (night, headlights), Autumn Highlands (fall forest, river), Ashfall Badlands (volcano, lava pools), Granite Crags (packed with round boulders, sharp shards, blocky slabs and spires, and extra-rocky trail stretches). Every map mixes round, sharp and slab rocks. **Random World** generates brand-new terrain, biome and sun position from a random seed; click it again for another world.
+- **Speed blur:** the screen edges blur as you pass about 65 km/h.
 - **3 modes:**
   - **Free Roam:** stunt scoring (air time, flips, rolls, spins).
   - **Checkpoint Rush:** a timed lap through 10 gates. Best times are saved per map and vehicle. Pick a rival car under the mode buttons to race an AI driver (or none to race the clock); beating it pays +150 credits.

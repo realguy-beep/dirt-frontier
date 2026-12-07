@@ -6,9 +6,9 @@
 
 const LANDMARK_SETS = {
   pine: ['tower', 'jetty'], dunes: ['arch', 'oasis'], frost: ['hut', 'mast'], canyon: ['arch', 'windpump'],
-  moon: ['observatory', 'arch'], autumn: ['windmill', 'stones'], ash: ['watchtower', 'vents'],
+  moon: ['observatory', 'arch'], autumn: ['windmill', 'stones'], ash: ['watchtower', 'vents'], crags: ['tower', 'stones'],
 };
-const LM_LIM = 330;
+const LM_LIM = 330 * WS;
 
 function lmSlope(T, x, z) {
   const e = 4;
@@ -17,12 +17,12 @@ function lmSlope(T, x, z) {
 function lmDry(T, x, z, m = 1) { return T.waterLevel === null || T.groundHeight(x, z) > T.waterLevel + m; }
 
 // best of n random candidates in a ring around the trail centre (picks among the top few for variety)
-function lmFind(T, rnd, taken, score, rMin = 120, rMax = 310, n = 260) {
+function lmFind(T, rnd, taken, score, rMin = 120 * WS, rMax = 310 * WS, n = 260) {
   const c = T.trailCenter, cand = [];
   for (let i = 0; i < n; i++) {
     const a = rnd() * Math.PI * 2, d = rMin + rnd() * (rMax - rMin);
     const x = clamp(c.x + Math.cos(a) * d, -LM_LIM, LM_LIM), z = clamp(c.z + Math.sin(a) * d, -LM_LIM, LM_LIM);
-    if (taken.some(s => (s.x - x) ** 2 + (s.z - z) ** 2 < 170 * 170)) continue;
+    if (taken.some(s => (s.x - x) ** 2 + (s.z - z) ** 2 < (170 * WS) ** 2)) continue;
     const sc = score(x, z, T.groundHeight(x, z), lmSlope(T, x, z));
     if (sc !== null && sc !== undefined) cand.push({ x, z, sc });
   }
@@ -36,7 +36,7 @@ function lmVia(T, s, dist) {
   const c = T.trailCenter, base = Math.atan2(c.z - s.z, c.x - s.x);
   for (const off of [0, 0.6, -0.6, 1.2, -1.2, 2, -2, Math.PI]) {
     const x = s.x + Math.cos(base + off) * dist, z = s.z + Math.sin(base + off) * dist;
-    if (Math.abs(x) < 345 && Math.abs(z) < 345 && lmDry(T, x, z) && lmSlope(T, x, z) < 0.3) return { x, z };
+    if (Math.abs(x) < 345 * WS && Math.abs(z) < 345 * WS && lmDry(T, x, z) && lmSlope(T, x, z) < 0.3) return { x, z };
   }
   return { x: s.x + Math.cos(base) * dist, z: s.z + Math.sin(base) * dist };
 }
@@ -67,7 +67,7 @@ function planSites(T, rnd) {
     const K = SITE_KINDS[kind];
     if (kind === 'jetty') {
       if (wl === null || T.map.water.lava) continue;
-      const f = lmFind(T, rnd, sites, (x, z, h, sl) => h > wl + 0.3 && h < wl + 1.4 && sl < 0.3 ? rnd() : null, 60, 340, 900);
+      const f = lmFind(T, rnd, sites, (x, z, h, sl) => h > wl + 0.3 && h < wl + 1.4 && sl < 0.3 ? rnd() : null, 60 * WS, 340 * WS, 900);
       if (!f) continue;
       const e = 5, gx = T.groundHeight(f.x - e, f.z) - T.groundHeight(f.x + e, f.z), gz = T.groundHeight(f.x, f.z - e) - T.groundHeight(f.x, f.z + e);
       const yaw = Math.atan2(gx, gz);   // facing downhill, out over the water
@@ -78,7 +78,7 @@ function planSites(T, rnd) {
     if (kind === 'vents') {
       if (wl === null) continue;
       for (let v = 0; v < 3; v++) {
-        const f = lmFind(T, rnd, [], (x, z, h, sl) => h > wl + 0.6 && h < wl + 3.5 && sl < 0.4 ? rnd() : null, 40, 360, 500);
+        const f = lmFind(T, rnd, [], (x, z, h, sl) => h > wl + 0.6 && h < wl + 3.5 && sl < 0.4 ? rnd() : null, 40 * WS, 360 * WS, 500);
         if (f) sites.push({ kind, x: f.x, z: f.z, r: K.r });
       }
       continue;

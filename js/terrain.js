@@ -1,7 +1,8 @@
 'use strict';
 // ---------- Heightfield terrain, road carving, props and obstacle queries ----------
 
-const WORLD_SIZE = 1024;
+const WORLD_SIZE = 1536;
+const WS = WORLD_SIZE / 1024;   // layout scale: every map is laid out 1.5x wider than the original 1 km worlds
 
 // Plank (wood) or chequer-plate (steel) pattern for bridge decks; boxes map v along their length
 const _deckTex = {};
@@ -150,22 +151,34 @@ const PropLib = {
         return { geom: mergeGeoms(parts), r: 0.4, top: 4.4 };
       }
       case 'rock': {
-        const g = new THREE.IcosahedronGeometry(1, 1);
+        // round boulders, sharp leaning shards, stiff blocky slabs and tall spires
+        const shape = spec.shape || 'round';
+        const S = {
+          round: [() => new THREE.IcosahedronGeometry(1, 1), [1.15, 0.7, 1], 0.28, 0.25],
+          sharp: [() => new THREE.OctahedronGeometry(1, 0), [0.7, 1.7, 0.6], 0.22, 0.45],
+          slab: [() => new THREE.BoxGeometry(1.9, 0.75, 1.25, 2, 1, 2), [1, 1, 1], 0.12, 0.22],
+          spire: [() => new THREE.CylinderGeometry(0.3, 0.85, 3.6, 6, 4), [1, 1, 1], 0.2, 1.55],
+        }[shape];
+        const g = S[0]();
         const p = g.attributes.position;
-        const n = new SimplexNoise(7);
+        const n = new SimplexNoise(7 + shape.length);
         for (let i = 0; i < p.count; i++) {
           const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
-          const k = 1 + n.noise2(x * 1.7 + z, y * 1.7 - z) * 0.28;
-          p.setXYZ(i, x * k * 1.15, y * k * 0.7, z * k);
+          const k = 1 + n.noise2(x * 1.7 + z, y * 1.7 - z) * S[2];
+          const lean = shape === 'sharp' ? Math.max(0, y) * 0.35 : 0;   // shards lean like split stone
+          p.setXYZ(i, (x * k + lean) * S[1][0], y * k * S[1][1], z * k * S[1][2]);
         }
-        g.translate(0, 0.25, 0);
+        g.translate(0, S[3], 0);
+        g.computeVertexNormals();
+        g.computeBoundingBox();
+        const bb = g.boundingBox;
         const moss = spec.moss !== undefined ? new THREE.Color(spec.moss) : null;
         const geo = paintGeom(g, (c, cy, ny) => {
           tint(c, 0.72 + rnd() * 0.3 + Math.max(0, ny) * 0.2);
           if (moss && ny > 0.45) c.lerp(moss, smoothstep(0.45, 0.8, ny) * 0.85);
           if (spec.snow && ny > 0.35) c.lerp(snow, 0.85);
         });
-        return { geom: geo, r: 0.95, top: 1.0, rockScale: true };
+        return { geom: geo, r: Math.max(-bb.min.x, bb.max.x, -bb.min.z, bb.max.z) * 0.85, top: bb.max.y, rockScale: true };
       }
       case 'deadtree': {
         const wood = new THREE.Color(0x6a5a4a);
@@ -199,7 +212,7 @@ class Terrain {
     this.map = map; this.scene = scene; this.quality = quality;
     this.size = WORLD_SIZE; this.half = WORLD_SIZE / 2;
     // grid resolution, prop density and prop draw distance per quality level
-    const Q = { high: [512, 1, 520], low: [320, 0.55, 360], min: [256, 0.35, 240] }[quality] || [512, 1, 520];
+    const Q = { high: [704, 1, 560], low: [448, 0.55, 380], min: [352, 0.35, 250] }[quality] || [512, 1, 520];
     this.seg = Q[0]; this.propMul = Q[1]; this.propDist = Q[2];
     this.propChunks = [];
     this.cell = this.size / this.seg;
@@ -250,7 +263,7 @@ class Terrain {
     avg.multiplyScalar(1 / cnt);
     this.horizonBase = avg;
     const SEG = 180, n = this.noise, pos = [], cols = [], idx = [];
-    const layers = [[1180, 35, 150, 0.45, 3], [1360, 80, 260, 0.68, 7]];
+    const layers = [[1180 * WS, 35, 170, 0.45, 3], [1360 * WS, 80, 300, 0.68, 7]];
     this.horizonLayers = layers;
     for (const [R, h0, h1, , off] of layers) {
       const base = pos.length / 3;
@@ -294,10 +307,10 @@ class Terrain {
       const z = -this.half + j * this.cell;
       for (let i = 0; i < vn; i++) {
         const x = -this.half + i * this.cell;
-        let h = this.map.height(x, z, n);
+        let h = this.map.height(x / WS, z / WS, n);   // same landscape, stretched over the bigger world
         const e = Math.max(Math.abs(x), Math.abs(z));
-        if (e > 400) {
-          const w = smoothstep(400, 505, e);
+        if (e > 400 * WS) {
+          const w = smoothstep(400 * WS, 505 * WS, e);
           h += w * (70 + n.fbm(x * 0.01, z * 0.01, 3) * 20);
         }
         H[j * vn + i] = h;
@@ -342,7 +355,7 @@ class Terrain {
     const base = new THREE.Color(spec ? spec.color : 0x86827a), c = new THREE.Color();
     const near = (list, p, d) => (list || []).some(s => (s.x - p.x) ** 2 + (s.z - p.z) ** 2 < d * d);
     const rocks = [], parts = [], grid = this.rockGrid = new Map();
-    const sections = Math.round(N / 50);
+    const sections = Math.round(N / 50 * (this.map.trailRocks || 1));
     for (let s = 0; s < sections; s++) {
       const ci = Math.floor(((s + 0.2 + rnd() * 0.6) / sections) * N);
       if (ci < 30 || ci > N - 15) continue;   // keep the start line clear
@@ -357,7 +370,7 @@ class Terrain {
         rocks.push({ x: p.x, z: p.z, r, h, y });
         n++;
         // mesh: a lumpy squashed ball, half buried, matching the bump the wheels feel
-        const g = new THREE.IcosahedronGeometry(1, 1), pos = g.attributes.position;
+        const g = rnd() < 0.4 ? new THREE.OctahedronGeometry(1, 0) : new THREE.IcosahedronGeometry(1, 1), pos = g.attributes.position;   // some sharp, some round
         for (let v = 0; v < pos.count; v++) {
           const k = 1 + this.noise.noise2(pos.getX(v) * 1.6 + p.x, pos.getZ(v) * 1.6 + p.z) * 0.12;
           pos.setXYZ(v, pos.getX(v) * k, pos.getY(v) * k, pos.getZ(v) * k);
@@ -432,8 +445,8 @@ class Terrain {
   // a real track. The result is smoothed (Chaikin + moving average) and resampled every 3 m.
   planTrail() {
     const rnd = this.trailRand = mulberry32(((this.map.trailSeed ?? this.map.seed) * 2654435761) >>> 0);
-    const LIM = 345, wl = this.waterLevel;
-    const cx = (rnd() * 2 - 1) * 95, cz = (rnd() * 2 - 1) * 95;
+    const LIM = 345 * WS, wl = this.waterLevel;
+    const cx = (rnd() * 2 - 1) * 95 * WS, cz = (rnd() * 2 - 1) * 95 * WS;
     this.trailCenter = { x: cx, z: cz };
     this.sites = typeof planSites === 'function' ? planSites(this, rnd) : [];
     // try a few loop shapes; keep the one that never runs alongside itself and isn't a marathon
@@ -453,7 +466,7 @@ class Terrain {
       }
       // trail points inside a landmark's footprint
       for (const s of this.sites) if (!s.onTrail) for (const p of pts) if ((p.x - s.x) ** 2 + (p.z - s.z) ** 2 < (s.r + 7) ** 2) hit++;
-      const score = close * 20 + wet * 8 + hit * 50 + Math.max(0, len - 2300) / 8 + Math.max(0, 1300 - len) / 8;
+      const score = close * 20 + wet * 8 + hit * 50 + Math.max(0, len - 2300 * WS) / 8 + Math.max(0, 1300 * WS - len) / 8;
       if (score < bestScore) { bestScore = score; best = pts; this.trailScore = { close, wet, hit, len, attempt }; }
     }
     return best;
@@ -464,7 +477,7 @@ class Terrain {
     const fixed = this.sites.filter(s => s.via).map(s => ({ x: s.via.x, z: s.via.z, fixed: true }));
     // random waypoints on a lobed loop shape
     const K = 7 + Math.floor(rnd() * 4), a0 = rnd() * Math.PI * 2;
-    const base = 195 + rnd() * 85, lobes = 2 + Math.floor(rnd() * 3), lobeAmp = 0.18 + rnd() * 0.3, lobePh = rnd() * 6.283;
+    const base = (195 + rnd() * 85) * WS, lobes = 2 + Math.floor(rnd() * 3), lobeAmp = 0.18 + rnd() * 0.3, lobePh = rnd() * 6.283;
     const squash = 0.7 + rnd() * 0.3, tilt = rnd() * Math.PI;
     let wps = [];
     for (let k = 0; k < K; k++) {
@@ -474,7 +487,7 @@ class Terrain {
       const x = cx + ux * Math.cos(tilt) - uz * Math.sin(tilt), z = cz + ux * Math.sin(tilt) + uz * Math.cos(tilt);
       wps.push({ x: clamp(x, -LIM, LIM), z: clamp(z, -LIM, LIM) });
     }
-    wps = wps.filter(w => !fixed.some(f => (f.x - w.x) ** 2 + (f.z - w.z) ** 2 < 85 * 85));
+    wps = wps.filter(w => !fixed.some(f => (f.x - w.x) ** 2 + (f.z - w.z) ** 2 < (85 * WS) ** 2));
     // nudge each free waypoint onto the flattest dry ground nearby
     const slopeAt = (x, z) => { const e = 4; return Math.hypot(this.groundHeight(x + e, z) - this.groundHeight(x - e, z), this.groundHeight(x, z + e) - this.groundHeight(x, z - e)) / (2 * e); };
     const badAt = (x, z) => slopeAt(x, z) * 10 + (wl !== null && this.groundHeight(x, z) < wl + 1 ? 50 : 0);
@@ -1023,9 +1036,13 @@ class Terrain {
     const e = new THREE.Euler(), col = new THREE.Color();
     const qmul = this.propMul, CH = 128, nCh = Math.ceil(this.size / CH);
     this.propMats = [];
-    for (const spec of this.map.props) {
+    // every map's plain boulders also come as sharp shards and blocky slabs
+    const specs = this.map.props.flatMap(s => s.kind !== 'rock' || s.shape ? [s] : [s,
+      { ...s, shape: 'sharp', count: Math.round(s.count * 0.4), scale: [s.scale[0] * 0.7, s.scale[1] * 0.75] },
+      { ...s, shape: 'slab', count: Math.round(s.count * 0.3) }]);
+    for (const spec of specs) {
       const proto = PropLib.build(spec);
-      const count = Math.round(spec.count * qmul);
+      const count = Math.round(spec.count * qmul * WS * WS);   // same density over the bigger area
       const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
       this.propMats.push(mat);
       // instances are grouped into 128 m chunks so off-screen / far-away ones can be skipped
@@ -1043,7 +1060,7 @@ class Terrain {
         this.getNormal(x, z, nrm);
         if (1 - nrm.y > (spec.maxSlope ?? 0.4)) continue;
         const sc = lerp(spec.scale[0], spec.scale[1], Math.pow(rnd(), 1.6));
-        const tilt = spec.kind === 'rock' ? 0.4 : 0.08;
+        const tilt = spec.kind === 'rock' ? (spec.shape === 'spire' ? 0.12 : 0.4) : 0.08;
         e.set((rnd() - 0.5) * tilt, rnd() * Math.PI * 2, (rnd() - 0.5) * tilt);
         q.setFromEuler(e);
         p.set(x, h - (spec.kind === 'rock' ? 0.15 * sc : 0.05), z);
