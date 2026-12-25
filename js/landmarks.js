@@ -468,7 +468,7 @@ const LM_BUILD = {
 
 function buildLandmarks(T) {
   if (!T.sites || !T.sites.length) return;
-  const solid = [], glow = [], spin = [];
+  const solid = [], stone = [], glow = [], spin = [];
   T.spinners = T.spinners || [];
   for (const s of T.sites) {
     const fn = LM_BUILD[s.kind];
@@ -488,7 +488,7 @@ function buildLandmarks(T) {
     s.built = true;
     const y = ctx.yOverride ?? s.y, yaw = s.yaw || 0, cs = Math.cos(yaw), sn = Math.sin(yaw);
     const W = (x, z) => [s.x + x * cs + z * sn, s.z - x * sn + z * cs];
-    cozyPlace(L, solid, s.x, y, s.z, yaw);
+    cozyPlace(L, ['pillars', 'arch', 'stones'].includes(s.kind) ? stone : solid, s.x, y, s.z, yaw);
     cozyPlace(Gl, glow, s.x, y, s.z, yaw);
     for (const e of extra) {
       if (e[0] === 'ob') { const [wx, wz] = W(e[1], e[2]); T.addObstacle({ x: wx, z: wz, r: e[3], top: y + e[4], base: y - 1 }); }
@@ -505,8 +505,10 @@ function buildLandmarks(T) {
     }
     if (T.keepOut) T.keepOut.push({ x: s.x, z: s.z, r: s.r + 7 });
   }
-  if (solid.length) {
-    const m = new THREE.Mesh(mergeGeoms(solid), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }));
+  for (const parts of [solid, stone]) {
+    if (!parts.length) continue;
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
+    const m = new THREE.Mesh(mergeGeoms(parts), parts === stone ? REAL.rock(mat) : mat);
     m.castShadow = true; m.receiveShadow = true;
     T.add(m);
   }

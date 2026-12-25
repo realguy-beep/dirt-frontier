@@ -42,8 +42,10 @@
   sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.04;
   scene.add(sun, sun.target);
   const sunDir = new THREE.Vector3();
+  const real = new RealRenderer(renderer);
+  renderer.info.autoReset = false;   // count every pass of the frame
 
-  const particles = new ParticleSystem(scene, 3000);
+  const particles = new ParticleSystem(scene, 3000), nitroCol = new THREE.Color(0xff8a2a);
   const clouds = new Clouds(scene);
 
   // Stylised = warm colour grade, softer brighter light, clouds, vignette, matte "toy" paint
@@ -124,7 +126,11 @@
     const gl = renderer.getContext(), ext = dynRes.ext;
     let q = null;
     if (ext && dynRes.queries.length < 4) { q = gl.createQuery(); gl.beginQuery(ext.TIME_ELAPSED_EXT, q); }
-    renderer.render(scene, camera);
+    renderer.info.reset();
+    if (state.look === 'classic' && state.quality !== 'min' && terrain && renderer.capabilities.isWebGL2) {
+      const e = MAPS[state.mapIdx].env;
+      real.render(scene, camera, { terrain, full: state.quality === 'high', sunDir, sunColor: sun.color, haze: scene.fog.color, density: e.fogDensity, night: !!e.night, groundY: vehicle ? vehicle.rpos.y - 1 : 0 });
+    } else { REAL.U.uReflOn.value = 0; renderer.render(scene, camera); }
     if (q) { gl.endQuery(ext.TIME_ELAPSED_EXT); dynRes.queries.push(q); }
     // collect finished GPU timings
     if (ext) {
@@ -185,8 +191,15 @@
       hemi.intensity *= 1.3;
       sun.color.lerp(new THREE.Color(e.night ? 0xb0c4ff : 0xffd6a0), 0.22);
       sun.intensity *= 0.92;
+    } else {
+      hemi.intensity *= 1.35;   // light bounced around by sky and dust
+      renderer.toneMappingExposure *= 1.1;
     }
     clouds.setTint(e.skyHorizon, !!e.night);
+    REAL.U.uDirt.value.set(map.palette.road);
+    REAL.U.uWaterY.value = map.water && !map.water.lava ? map.water.level : -1e9;
+    if (map.water) REAL.U.uWaterCol.value.set(map.water.color);
+    nitroCol.set(0xff8a2a).multiplyScalar(state.look === 'classic' ? 7 : 1);   // hot enough to bloom
     if (terrain) { terrain.setLook(state.look === 'stylised'); terrain.tintHorizon(e); }
     if (envRT) envRT.dispose();
     envRT = pmrem.fromScene(envScene, 0, 0.1, 3000);
@@ -1046,7 +1059,7 @@
   // ---------- per-frame gameplay ----------
   const _e1 = new THREE.Vector3(), _e2 = new THREE.Vector3();
   const mudCol = new THREE.Color(), smokeCol = new THREE.Color(0xd8d2c8);
-  const dustCol = new THREE.Color(), sprayCol = new THREE.Color(0xdaeef8), exhaustCol = new THREE.Color(0x8a8a8a), nitroCol = new THREE.Color(0xff8a2a);
+  const dustCol = new THREE.Color(), sprayCol = new THREE.Color(0xdaeef8), exhaustCol = new THREE.Color(0x8a8a8a);
 
   function emitEffects(dt) {
     const v = vehicle, map = MAPS[state.mapIdx];

@@ -249,9 +249,10 @@ class Terrain {
   // Stylised = painterly ground and soft round foliage; classic = grainy ground and faceted props
   setLook(stylised) {
     this.lookU.uPaint.value = stylised ? 1 : 0;
+    REAL.U.uReal.value = stylised ? 0 : 1;
     this.fireBase = this.map.env.night ? 40 : 8;
     if (this.cozyGlow) this.cozyGlow.emissiveIntensity = this.map.env.night ? 2.4 : 0.35;
-    this.groundMat.normalScale.setScalar(stylised ? 0.35 : 0.9);
+    this.groundMat.normalScale.setScalar(stylised ? 0.35 : 0.45);
     for (const m of this.propMats) m.flatShading = !stylised;
   }
 
@@ -391,7 +392,7 @@ class Terrain {
     this.trailRocks = rocks;
     if (!parts.length) return;
     const geo = mergeGeoms(parts); geo.computeBoundingSphere();
-    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true }));
+    const mesh = new THREE.Mesh(geo, REAL.rock(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, flatShading: true })));
     mesh.castShadow = true; mesh.receiveShadow = true;
     this.add(mesh);
   }
@@ -874,6 +875,7 @@ class Terrain {
           float mac = clamp((m1 * 0.6 + m2 * 0.4 - 0.74) * 4.0, -1.0, 1.0);
           vec3 paint = (1.0 + mac * 0.17) * mix(vec3(0.95, 0.99, 1.07), vec3(1.07, 1.02, 0.88), mac * 0.5 + 0.5);
           diffuseColor.rgb *= mix(grain, paint * mix(vec3(1.0), grain / 0.76, 0.3), uPaint);`);
+      REAL.surface(sh, true);
     };
     // Split the terrain into 64x64-cell tiles that share one vertex buffer, so tiles
     // outside the camera view are skipped instead of drawing the whole map every frame.
@@ -922,7 +924,7 @@ class Terrain {
       Object.assign(mat, { transparent: false, opacity: 1, roughness: 0.7, metalness: 0, emissiveIntensity: 1.8 });
       mat.emissive.set(this.map.water.emissive);
       mat.normalScale.set(1, 1);
-    }
+    } else REAL.water(mat);
     const m = new THREE.Mesh(geo, mat);
     m.position.y = this.waterLevel;
     m.receiveShadow = true;
@@ -1044,6 +1046,7 @@ class Terrain {
       const proto = PropLib.build(spec);
       const count = Math.round(spec.count * qmul * WS * WS);   // same density over the bigger area
       const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0 });
+      if (spec.kind === 'rock') REAL.rock(mat); else REAL.foliage(mat);
       this.propMats.push(mat);
       // instances are grouped into 128 m chunks so off-screen / far-away ones can be skipped
       const buckets = new Map();
@@ -1141,6 +1144,7 @@ class Terrain {
   }
 
   update(time, camPos, carPos) {
+    REAL.U.uTime.value = time;
     if (this.grass && camPos) this.grass.update(time, camPos, carPos || camPos);
     if (this.flowers && camPos) this.flowers.update(time, camPos, carPos || camPos);
     if (this.fire) {

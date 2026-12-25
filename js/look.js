@@ -142,6 +142,7 @@ class Grass {
     const mat = this.material = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, side: THREE.DoubleSide });
     mat.onBeforeCompile = sh => {
       Object.assign(sh.uniforms, U);
+      REAL.uniforms(sh);
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', `#include <common>
           ${FL ? '#define FLOWERS' : ''}
@@ -184,6 +185,7 @@ class Grass {
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', '#include <common>\nvarying vec3 vGCol;')
         .replace('#include <color_fragment>', 'diffuseColor.rgb *= vGCol;')
+        .replace('#include <emissivemap_fragment>', REAL.leaf('0.16'))
         .replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal);');
     };
     mat.customProgramCacheKey = () => (FL ? 'grass-flowers' : 'grass');

@@ -6,20 +6,20 @@ const V3 = THREE.Vector3;
 
 function makeVehicleMaterials(paintHex, night) {
   return {
-    paint: new THREE.MeshPhysicalMaterial({ color: paintHex, metalness: 0.4, roughness: 0.36, clearcoat: 1, clearcoatRoughness: 0.1 }),
+    paint: REAL.bodywork(new THREE.MeshPhysicalMaterial({ color: paintHex, metalness: 0.4, roughness: 0.36, clearcoat: 1, clearcoatRoughness: 0.1 }), 0.6),
     dark: new THREE.MeshStandardMaterial({ color: 0x1d1e21, roughness: 0.7, metalness: 0.25 }),
     plastic: new THREE.MeshStandardMaterial({ color: 0x2a2b2e, roughness: 0.9 }),
     chrome: new THREE.MeshStandardMaterial({ color: 0xe6e9ee, metalness: 1, roughness: 0.16 }),
-    metal: new THREE.MeshStandardMaterial({ color: 0x8c9198, metalness: 0.85, roughness: 0.38 }),
+    metal: REAL.bodywork(new THREE.MeshStandardMaterial({ color: 0x8c9198, metalness: 0.85, roughness: 0.38 }), 0.7),
     glass: new THREE.MeshPhysicalMaterial({ color: 0x6a8aa0, metalness: 0.2, roughness: 0.04, transparent: true, opacity: 0.22, clearcoat: 1, side: THREE.DoubleSide, depthWrite: false }),
     rubber: new THREE.MeshStandardMaterial({ color: 0x18181a, roughness: 0.94, side: THREE.DoubleSide }),
     light: new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xfff2d0, emissiveIntensity: night ? 8 : 1.4 }),
     tail: new THREE.MeshStandardMaterial({ color: 0x400000, emissive: 0xff1a0a, emissiveIntensity: night ? 4 : 0.9 }),
-    accent: new THREE.MeshStandardMaterial({ color: 0xf0f0f0, roughness: 0.45, metalness: 0.1 }),
+    accent: REAL.bodywork(new THREE.MeshStandardMaterial({ color: 0xf0f0f0, roughness: 0.45, metalness: 0.1 }), 0.6),
     stripe: new THREE.MeshStandardMaterial({ color: 0xff6a14, roughness: 0.4, metalness: 0.1 }),
     seat: new THREE.MeshStandardMaterial({ color: 0x2b2420, roughness: 0.95 }),
     cloth: new THREE.MeshStandardMaterial({ color: 0x5a5e40, roughness: 1, side: THREE.DoubleSide }),
-    rim: new THREE.MeshStandardMaterial({ color: 0xb8bcc2, metalness: 0.9, roughness: 0.3 }),
+    rim: REAL.bodywork(new THREE.MeshStandardMaterial({ color: 0xb8bcc2, metalness: 0.9, roughness: 0.3 }), 0.7),
     // the driver
     skin: new THREE.MeshStandardMaterial({ color: pick(SKIN_TONES), roughness: 0.75 }),
     shirt: new THREE.MeshStandardMaterial({ color: pick(SHIRT_COLORS), roughness: 0.9 }),
